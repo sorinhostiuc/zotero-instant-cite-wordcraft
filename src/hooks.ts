@@ -61,24 +61,8 @@ async function onStartup() {
 function onShutdown() {
   unpatchCitationDialog();
   stopWordCraftShortcut();
-  // Clean up UI elements from main window
   try {
-    const mainWin = Zotero.getMainWindow();
-    if (mainWin) {
-      const doc = mainWin.document;
-      const menuitem = doc.getElementById("instantcitewc-menu-search");
-      if (menuitem) menuitem.remove();
-      const fixItem = doc.getElementById("instantcitewc-menu-fix-creators");
-      if (fixItem) fixItem.remove();
-      const fixDoiItem = doc.getElementById("instantcitewc-menu-fix-dois");
-      if (fixDoiItem) fixDoiItem.remove();
-      const autoUpdateItem = doc.getElementById("instantcitewc-menu-autoupdate");
-      if (autoUpdateItem) autoUpdateItem.remove();
-      const restoreItem = doc.getElementById("instantcitewc-menu-restore-authors");
-      if (restoreItem) restoreItem.remove();
-      const keyEl = doc.getElementById("instantcitewc-key-shortcut");
-      if (keyEl) keyEl.remove();
-    }
+    for (const win of Zotero.getMainWindows()) unregisterMenuAndShortcut(win);
   } catch { /* ignore during shutdown */ }
   Zotero.log("[InstantCite WordCraft] Plugin shutdown");
 }
@@ -92,23 +76,36 @@ function onMainWindowLoad(win: { window: Window }) {
   }
 }
 
-function onMainWindowUnload(_win: { window: Window }) {
-  const doc = _win.window.document;
-  const menuitem = doc.getElementById("instantcitewc-menu-search");
-  if (menuitem) menuitem.remove();
-  const fixItem = doc.getElementById("instantcitewc-menu-fix-creators");
-  if (fixItem) fixItem.remove();
-  const fixDoiItem = doc.getElementById("instantcitewc-menu-fix-dois");
-  if (fixDoiItem) fixDoiItem.remove();
-  const autoUpdateItem = doc.getElementById("instantcitewc-menu-autoupdate");
-  if (autoUpdateItem) autoUpdateItem.remove();
-  const restoreItem = doc.getElementById("instantcitewc-menu-restore-authors");
-  if (restoreItem) restoreItem.remove();
-  const keyEl = doc.getElementById("instantcitewc-key-shortcut");
-  if (keyEl) keyEl.remove();
+function onMainWindowUnload(win: { window: Window }) {
+  unregisterMenuAndShortcut(win.window);
 }
 
-let menuRegistered = false;
+const ELEMENT_IDS = [
+  "instantcitewc-menu-search",
+  "instantcitewc-menu-fix-creators",
+  "instantcitewc-menu-fix-dois",
+  "instantcitewc-menu-autoupdate",
+  "instantcitewc-menu-restore-authors",
+  "instantcitewc-key-shortcut",
+  "instantcitewc-context-separator",
+  "instantcitewc-context-update",
+];
+
+/** Listeners on elements that outlive the add-on, removed when it is disabled or updated. */
+const windowListeners = new WeakMap<Window, Array<() => void>>();
+
+function listen(win: Window, target: EventTarget, type: string, listener: (ev: Event) => void) {
+  target.addEventListener(type, listener);
+  const removers = windowListeners.get(win) ?? [];
+  removers.push(() => target.removeEventListener(type, listener));
+  windowListeners.set(win, removers);
+}
+
+function unregisterMenuAndShortcut(win: Window) {
+  for (const remove of windowListeners.get(win) ?? []) remove();
+  windowListeners.delete(win);
+  for (const id of ELEMENT_IDS) win.document.getElementById(id)?.remove();
+}
 
 function registerMenuAndShortcut(win: Window) {
   Zotero.log("[InstantCite WordCraft] registerMenuAndShortcut called");
@@ -188,7 +185,7 @@ function registerMenuAndShortcut(win: Window) {
   }
 
   // Fallback: Alt+Shift+P always works (not intercepted by DevTools)
-  win.addEventListener("keydown", (ev: Event) => {
+  listen(win, win, "keydown", (ev) => {
     const ke = ev as KeyboardEvent;
     if (ke.altKey && ke.shiftKey && ke.key === "P" && !isOriginalInstantCiteLoaded()) {
       ke.preventDefault();
@@ -212,10 +209,11 @@ function registerItemContextMenu(win: Window) {
       return;
     }
 
-    itemMenu.addEventListener("popupshowing", () => {
+    listen(win, itemMenu, "popupshowing", (ev) => {
+      if (ev.target !== itemMenu) return; // a submenu is opening
       // Remove any existing instance of our menu item
-      const existing = doc.getElementById("instantcitewc-context-update");
-      if (existing) existing.remove();
+      doc.getElementById("instantcitewc-context-separator")?.remove();
+      doc.getElementById("instantcitewc-context-update")?.remove();
 
       if (isOriginalInstantCiteLoaded()) return;
 
@@ -235,6 +233,7 @@ function registerItemContextMenu(win: Window) {
 
       // Add separator + menu item
       const sep = doc.createElementNS(XUL_NS, "menuseparator") as Element;
+      sep.id = "instantcitewc-context-separator";
       itemMenu.appendChild(sep);
 
       const menuitem = doc.createElementNS(XUL_NS, "menuitem") as Element;

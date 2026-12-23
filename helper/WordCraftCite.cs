@@ -1,13 +1,16 @@
 // Instant Cite WordCraft helper.
 //
-// WordCraft 0.10.0 offers no keyboard binding for its Zotero commands: they exist only as
-// ribbon buttons. This helper gives "Add/Edit Citation" a key anyway. While a WordCraft window
+// WordCraft (up to 0.21.0) offers no keyboard binding for its Zotero commands: they exist only
+// as ribbon buttons. This helper gives "Add/Edit Citation" a key anyway. While a WordCraft window
 // is in the foreground it registers a global hotkey; when the key is pressed it presses the
-// ribbon button through UI Automation (Zotero tab, Add/Edit Citation) and then puts the
+// ribbon button through UI Automation (Citations tab, Add/Edit Citation; the tab was called
+// Zotero in older versions) and then puts the
 // previously active ribbon tab back. Outside WordCraft the key is left alone.
 //
 // Usage:
 //   WordCraftCite.exe [--key Ctrl+Shift+I] [--parent PID] [--log FILE] [--stay]
+//   WordCraftCite.exe --check --key KEY   exit code 0 when the key can be used, 2 when it is
+//                               not a valid key, 3 when another program holds it
 //   WordCraftCite.exe --probe   lists WordCraft's ribbon without pressing anything
 //   WordCraftCite.exe --cite    presses Add/Edit Citation once in the WordCraft window
 //
@@ -27,7 +30,6 @@ using System.Windows.Forms;
 static class Program
 {
     const string ProcessName = "wordcraft";
-    const string ZoteroTab = "Zotero";
 
     static string logPath;
     static bool stayOnZotero;
@@ -37,7 +39,7 @@ static class Program
     {
         string key = "Ctrl+Shift+I";
         int parentPid = 0;
-        bool probe = false, citeOnce = false;
+        bool probe = false, citeOnce = false, check = false;
         for (int i = 0; i < args.Length; i++)
         {
             string a = args[i];
@@ -47,6 +49,7 @@ static class Program
             else if (a == "--stay") stayOnZotero = true;
             else if (a == "--probe") probe = true;
             else if (a == "--cite") citeOnce = true;
+            else if (a == "--check") check = true;
         }
 
         if (probe) return Probe();
@@ -63,6 +66,7 @@ static class Program
             Log("Cannot use the key " + key + ".");
             return 2;
         }
+        if (check) return Hotkey.IsFree(mods, vk) ? 0 : 3;
 
         bool created;
         using (var mutex = new Mutex(true, "Local\\InstantCiteWordCraftHelper", out created))
@@ -113,12 +117,12 @@ static class Program
         Console.WriteLine("Window: " + Native.WindowTitle(hwnd));
         Console.WriteLine("Foreground: " + (Native.GetForegroundWindow() == hwnd));
         var tabs = Ribbon.FindTabs(AutomationElement.FromHandle(hwnd));
-        if (tabs == null) { Console.WriteLine("No ribbon tab named " + ZoteroTab + "."); return 1; }
+        if (tabs == null) { Console.WriteLine("No Citations (or Zotero) ribbon tab."); return 1; }
         foreach (var tab in tabs)
             Console.WriteLine("Tab: " + tab.Current.Name + (Ribbon.IsOn(tab) ? " (active)" : ""));
         AutomationElement button = Ribbon.FindCitationButton(AutomationElement.FromHandle(hwnd));
         Console.WriteLine(button == null
-            ? "Add/Edit Citation is not exposed now (expected unless the Zotero tab is active)."
+            ? "Add/Edit Citation is not exposed now (expected unless its tab is active)."
             : "Add/Edit Citation: " + Ribbon.Patterns(button));
         return 0;
     }
@@ -246,6 +250,20 @@ sealed class Hotkey : NativeWindow, IDisposable
         GC.KeepAlive(onForeground);
     }
 
+    // Tries the key once, without keeping it.
+    public static bool IsFree(uint mods, uint vk)
+    {
+        if (!Native.RegisterHotKey(IntPtr.Zero, Id, mods | MOD_NOREPEAT, vk)) return false;
+        Native.UnregisterHotKey(IntPtr.Zero, Id);
+        return true;
+    }
+
+    // Virtual key codes match the character only for A-Z and 0-9.
+    static bool IsAsciiKey(string part)
+    {
+        return part.Length == 1 && (part[0] >= 'a' && part[0] <= 'z' || part[0] >= '0' && part[0] <= '9');
+    }
+
     public static bool TryParse(string text, out uint mods, out uint vk)
     {
         mods = 0;
@@ -258,7 +276,7 @@ sealed class Hotkey : NativeWindow, IDisposable
             else if (part == "alt" || part == "option") mods |= MOD_ALT;
             else if (part == "win" || part == "meta" || part == "super") mods |= MOD_WIN;
             else if (vk != 0) return false;
-            else if (part.Length == 1 && char.IsLetterOrDigit(part[0])) vk = char.ToUpperInvariant(part[0]);
+            else if (IsAsciiKey(part)) vk = char.ToUpperInvariant(part[0]);
             else
             {
                 Match f = Regex.Match(part, "^f([1-9]|1[0-9]|2[0-4])$");
@@ -266,6 +284,8 @@ sealed class Hotkey : NativeWindow, IDisposable
                 vk = (uint)(0x6F + int.Parse(f.Groups[1].Value));
             }
         }
+        // Shift with a letter or digit is ordinary typing.
+        if (mods == MOD_SHIFT && vk < 0x70) return false;
         return vk != 0 && mods != 0;
     }
 }
@@ -274,20 +294,32 @@ static class Ribbon
 {
     static readonly TimeSpan ButtonWait = TimeSpan.FromSeconds(3);
 
-    // Ribbon tabs are buttons with a Toggle pattern; the active tab is toggled on. WordCraft's
-    // accessibility tree is flat, so style gallery entries, view buttons and the navigation
-    // pane's headings are toggles too: the ribbon tabs are the toggles on Zotero's row.
+    // The tab that holds Add/Edit Citation: "Citations" since the ribbon became a tab list
+    // (seen in 0.21.0), "Zotero" before that (0.10.0).
+    public static bool IsCitationTab(AutomationElement tab)
+    {
+        string name = tab.Current.Name;
+        return name == "Citations" || name == "Zotero";
+    }
+
+    // The accessibility tree also lists tabs and toggles that are not part of the ribbon, so
+    // the ribbon tabs are the elements of the same kind on the citation tab's row.
     public static List<AutomationElement> FindTabs(AutomationElement root)
     {
-        var toggles = new AndCondition(
-            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
-            new PropertyCondition(AutomationElement.IsTogglePatternAvailableProperty, true));
-        AutomationElementCollection all = root.FindAll(TreeScope.Descendants, toggles);
-        AutomationElement zotero = null;
+        return FindRow(root, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TabItem))
+            ?? FindRow(root, new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                new PropertyCondition(AutomationElement.IsTogglePatternAvailableProperty, true)));
+    }
+
+    static List<AutomationElement> FindRow(AutomationElement root, Condition kind)
+    {
+        AutomationElementCollection all = root.FindAll(TreeScope.Descendants, kind);
+        AutomationElement citation = null;
         foreach (AutomationElement e in all)
-            if (e.Current.Name == "Zotero") { zotero = e; break; }
-        if (zotero == null) return null;
-        System.Windows.Rect row = zotero.Current.BoundingRectangle;
+            if (IsCitationTab(e)) { citation = e; break; }
+        if (citation == null) return null;
+        System.Windows.Rect row = citation.Current.BoundingRectangle;
         var tabs = new List<AutomationElement>();
         foreach (AutomationElement e in all)
         {
@@ -300,6 +332,8 @@ static class Ribbon
     public static bool IsOn(AutomationElement element)
     {
         object pattern;
+        if (element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pattern))
+            return ((SelectionItemPattern)pattern).Current.IsSelected;
         return element.TryGetCurrentPattern(TogglePattern.Pattern, out pattern)
             && ((TogglePattern)pattern).Current.ToggleState == ToggleState.On;
     }
@@ -338,6 +372,11 @@ static class Ribbon
             ((TogglePattern)pattern).Toggle();
             return true;
         }
+        if (element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pattern))
+        {
+            ((SelectionItemPattern)pattern).Select();
+            return true;
+        }
         return false;
     }
 
@@ -345,20 +384,23 @@ static class Ribbon
     {
         var watch = Stopwatch.StartNew();
         AutomationElement root = AutomationElement.FromHandle(hwnd);
-        List<AutomationElement> tabs = FindTabs(root);
-        if (tabs == null) { Program.Log("WordCraft shows no Zotero ribbon tab."); return false; }
-
-        AutomationElement zotero = null, previous = null;
-        foreach (var tab in tabs)
+        AutomationElement citationTab = null, previous = null;
+        bool switched = false;
+        AutomationElement button = FindCitationButton(root);
+        if (button == null)
         {
-            if (tab.Current.Name == "Zotero") zotero = tab;
-            else if (IsOn(tab)) previous = tab;
+            List<AutomationElement> tabs = FindTabs(root);
+            if (tabs == null) { Program.Log("WordCraft shows no Citations (or Zotero) ribbon tab."); return false; }
+            foreach (var tab in tabs)
+            {
+                if (IsCitationTab(tab)) citationTab = tab;
+                else if (IsOn(tab)) previous = tab;
+            }
+            switched = !IsOn(citationTab);
+            if (switched && !Press(citationTab)) { Program.Log("Cannot open the citation tab."); return false; }
         }
-        bool switched = zotero != null && !IsOn(zotero);
-        if (switched && !Press(zotero)) { Program.Log("Cannot open the Zotero tab."); return false; }
 
-        AutomationElement button = null;
-        while (watch.Elapsed < ButtonWait)
+        while (button == null && watch.Elapsed < ButtonWait)
         {
             button = FindCitationButton(root);
             if (button != null) break;
@@ -373,6 +415,7 @@ static class Ribbon
         if (!Press(button))
         {
             Program.Log("Add/Edit Citation cannot be pressed (" + Patterns(button) + ").");
+            if (switched && previous != null) Press(previous);
             return false;
         }
         Program.Log("Pressed Add/Edit Citation after " + watch.ElapsedMilliseconds + " ms.");

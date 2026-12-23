@@ -51,14 +51,14 @@ the original Instant Cite. With both installed:
 Open Instant Cite from Zotero (**Tools > Instant Cite (WordCraft) - Search Papers**), open the
 settings and use **WordCraft Integration > Install Shortcut**.
 
-WordCraft 0.10.0 has no keyboard setting for its Zotero commands (they are ribbon buttons only and are
+WordCraft (checked up to 0.21.0) has no keyboard setting for its Zotero commands (they are ribbon buttons only and are
 missing from Customize Keyboard), so the shortcut is held by a small helper program instead (Windows only):
 
 - `helper/WordCraftCite.cs`, built into `addon/chrome/content/helper/WordCraftCite.exe` by `helper/build.cmd`
   with the .NET Framework compiler that ships with Windows. Zotero copies it into
   `<profile>/instantcitewc/` and starts it with its own process id; the helper exits with Zotero.
 - While a WordCraft window is in the foreground the helper registers the hotkey. On the key it opens the
-  Zotero ribbon tab, presses **Add/Edit Citation** through UI Automation and switches back to the tab that
+  **Citations** ribbon tab (named Zotero in older versions), presses **Add/Edit Citation** through UI Automation and switches back to the tab that
   was open. In every other program the key keeps its usual meaning.
 - Log: `<profile>/instantcitewc/wordcraft-helper.log`. `WordCraftCite.exe --probe` lists WordCraft's ribbon
   tabs without pressing anything.
@@ -72,7 +72,7 @@ missing from Customize Keyboard), so the shortcut is held by a small helper prog
 3. Choose **Install Plugin From File**, select the `.xpi`, and restart Zotero if asked.
 
 Supports Zotero 7 and later, including Zotero 10, on Windows, macOS, and Linux. WordCraft needs its Zotero
-integration enabled (the Zotero tab in its ribbon).
+integration enabled (the Citations tab in its ribbon).
 
 ## Development
 

@@ -14,6 +14,7 @@ import {
   getWordCraftManualInstructions,
 } from "./wordcraft-shortcut";
 import { detectPlatform, isWordCraftSupported } from "./platform";
+import { isHelperShortcut } from "./wordcraft-hotkey";
 
 /**
  * Open the settings dialog as a modal overlay inside the given document.
@@ -161,6 +162,9 @@ export function openSettingsDialog(doc: Document, onClose?: () => void) {
   const platform = detectPlatform();
   const wordcraftDefaultShortcut = getDefaultWordCraftShortcut(platform);
 
+  let shortcutField: HTMLElement | null = null;
+  let installShortcut: (() => void) | null = null;
+
   // --- WordCraft Integration section ---
   if (isWordCraftSupported(platform)) {
     form.appendChild(createSeparator(doc));
@@ -194,6 +198,14 @@ export function openSettingsDialog(doc: Document, onClose?: () => void) {
     shortcutInput.style.cssText = "width:160px;font-family:monospace;";
     shortcutInput.value = getPref<string>("wordcraftShortcut") || wordcraftDefaultShortcut;
     shortcutInput.placeholder = wordcraftDefaultShortcut;
+    // Press the keys instead of typing their names.
+    shortcutInput.addEventListener("keydown", (e: KeyboardEvent) => {
+      const pressed = shortcutFromKeyEvent(e);
+      if (!pressed) return;
+      e.preventDefault();
+      e.stopPropagation();
+      shortcutInput.value = pressed;
+    });
     shortcutRow.appendChild(shortcutInput);
     wordSection.appendChild(shortcutRow);
 
@@ -262,6 +274,9 @@ export function openSettingsDialog(doc: Document, onClose?: () => void) {
       wordStatus.textContent = getWordCraftManualInstructions();
       wordStatus.style.color = "";
     });
+
+    shortcutField = shortcutInput;
+    installShortcut = () => installBtn.click();
 
     // Hide manual button initially — shown on error
     manualBtn.style.display = "none";
@@ -339,11 +354,32 @@ export function openSettingsDialog(doc: Document, onClose?: () => void) {
 
   overlay.addEventListener("keydown", (e: KeyboardEvent) => {
     if (e.key === "Escape") { e.preventDefault(); closeModal(); }
-    if (e.key === "Enter" && (e.target as HTMLElement)?.tagName !== "TEXTAREA") {
+    if (e.key === "Enter") {
+      const target = e.target as HTMLElement;
+      // Enter on a button presses that button.
+      if (target?.tagName === "TEXTAREA" || target?.tagName === "BUTTON") return;
       e.preventDefault();
+      if (target && target === shortcutField) { installShortcut?.(); return; }
       saveAndClose();
     }
   });
+}
+
+/** "Ctrl+Shift+I" for a key press the shortcut helper can hold, null for any other key. */
+export function shortcutFromKeyEvent(
+  e: Pick<KeyboardEvent, "ctrlKey" | "altKey" | "shiftKey" | "metaKey" | "keyCode">,
+): string | null {
+  // keyCode follows the keyboard layout, like the helper's virtual key.
+  const vk = e.keyCode;
+  let key = "";
+  if ((vk >= 65 && vk <= 90) || (vk >= 48 && vk <= 57)) key = String.fromCharCode(vk);
+  else if (vk >= 112 && vk <= 135) key = `F${vk - 111}`;
+  if (!key) return null;
+  const parts = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Win", key];
+  const shortcut = parts.filter(Boolean).join("+");
+  // Copy, paste and the like stay available for editing the field by hand.
+  if (e.ctrlKey && !e.altKey && !e.shiftKey && "ACVXZ".includes(key)) return null;
+  return isHelperShortcut(shortcut) ? shortcut : null;
 }
 
 function createSeparator(doc: Document): HTMLElement {

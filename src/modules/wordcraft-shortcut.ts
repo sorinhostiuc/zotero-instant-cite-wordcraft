@@ -2,7 +2,7 @@
  * The WordCraft shortcut for Zotero's Add/Edit Citation, which InstantCite
  * intercepts.
  *
- * WordCraft 0.10.0 cannot bind a key to its Zotero commands, so the shortcut
+ * WordCraft (up to 0.21.0) cannot bind a key to its Zotero commands, so the shortcut
  * is held by a helper program (see wordcraft-hotkey.ts). Earlier versions
  * wrote a binding into WordCraft's UI settings file
  * (Windows: %APPDATA%\WordCraft\ui.json):
@@ -14,21 +14,25 @@
  */
 
 import { getDefaultWordCraftShortcut, setPref } from "./preferences";
-import { isWordCraftHotkeySupported, startWordCraftHotkey, stopWordCraftHotkey } from "./wordcraft-hotkey";
+import {
+  checkWordCraftHotkey, isHelperShortcut, isWordCraftHotkeySupported, startWordCraftHotkey, stopWordCraftHotkey,
+} from "./wordcraft-hotkey";
 import { detectPlatform, type InstantCitePlatform } from "./platform";
 import { runSubprocess } from "./wordcraft-detector";
 
 export const WORDCRAFT_CITATION_COMMAND = "ui.zotero.addEditCitation";
 const BACKUP_SUFFIX = ".instantcitewc.bak";
 
-/** WordCraft's built-in bindings (from `wordcraft-cli commands`, v0.9.0). */
+/** WordCraft's built-in bindings (from `wordcraft-cli commands`, v0.21.0). */
 const WORDCRAFT_DEFAULT_BINDINGS: Record<string, string> = {
   "Shift+Enter": "text.lineBreak",
   "Mod+Enter": "text.pageBreak",
   "Mod+Shift+Enter": "text.columnBreak",
   "Shift+Tab": "text.backTab",
+  "Mod+Tab": "text.insertTab",
   "Mod+Backspace": "text.deleteWordBack",
   "Alt+Backspace": "text.deleteWordBack",
+  "Mod+Shift+Backspace": "text.deleteSentenceBack",
   "Mod+Delete": "text.deleteWordForward",
   "Alt+Delete": "text.deleteWordForward",
   "Mod+Shift+Space": "text.nbsp",
@@ -65,11 +69,13 @@ const WORDCRAFT_DEFAULT_BINDINGS: Record<string, string> = {
   "Mod+Shift+Alt+V": "edit.pasteText",
   "Mod+F": "edit.find",
   "Mod+G": "edit.findNext",
+  "F3": "edit.findNext",
   "Shift+F4": "edit.findNext",
   "Mod+PageDown": "edit.findNext",
   "Mod+PageUp": "edit.findPrevious",
   "Mod+H": "edit.findReplace",
   "Mod+Alt+G": "edit.goto",
+  "F5": "edit.goto",
   "Shift+F5": "edit.goBack",
   "Mod+Alt+Z": "edit.goBack",
   "Mod+Shift+C": "edit.copyFormat",
@@ -130,6 +136,7 @@ const WORDCRAFT_DEFAULT_BINDINGS: Record<string, string> = {
   "Mod+Alt+N": "view.draft",
   "Mod+Alt+O": "view.outline",
   "Mod+Alt+S": "view.split",
+  "F11": "view.fullScreen",
   "Alt+Shift+=": "outline.expand",
   "Alt+Shift+-": "outline.collapse",
   "Alt+Shift+1": "outline.showLevel1",
@@ -153,6 +160,7 @@ const WORDCRAFT_DEFAULT_BINDINGS: Record<string, string> = {
   "Mod+Alt+M": "review.newComment",
   "Mod+Shift+E": "review.trackChanges",
   "Mod+Shift+G": "review.wordCount",
+  "F7": "review.spelling",
   "Alt+F7": "review.spelling",
   "Shift+F7": "review.thesaurus",
   "Mod+N": "file.new",
@@ -162,6 +170,7 @@ const WORDCRAFT_DEFAULT_BINDINGS: Record<string, string> = {
   "Mod+S": "file.save",
   "Shift+F12": "file.save",
   "Alt+Shift+F2": "file.save",
+  "F12": "file.saveAs",
   "Alt+F2": "file.saveAs",
   "Mod+P": "file.print",
   "Mod+Shift+F12": "file.print",
@@ -173,6 +182,7 @@ const WORDCRAFT_DEFAULT_BINDINGS: Record<string, string> = {
   "Mod+Alt+D": "references.endnote",
   "Alt+Shift+>": "references.nextFootnote",
   "Alt+Shift+.": "references.nextFootnote",
+  "F9": "references.updateFields",
   "Alt+F9": "view.fieldCodes",
   "Shift+F9": "fields.toggleCode",
   "Mod+Shift+F9": "fields.unlink",
@@ -185,12 +195,15 @@ const WORDCRAFT_DEFAULT_BINDINGS: Record<string, string> = {
   "Alt+Shift+F": "mailings.insertField",
   "Alt+Shift+K": "mailings.preview",
   "Alt+Shift+N": "mailings.finish",
+  "Alt+Shift+M": "mailings.printDocuments",
   "Alt+Shift+I": "references.markCitation",
   "Alt+Shift+X": "references.markEntry",
+  "F4": "edit.repeat",
   "Alt+F8": "tools.macros",
   "Alt+Q": "tools.search",
   "Alt+F3": "insert.autoText",
   "Alt+Shift+R": "layout.linkToPrevious",
+  "F8": "select.extend",
   "Mod+Alt+Space": "review.readAloud",
 };
 
@@ -419,10 +432,13 @@ export function getWordCraftManualInstructions(): string {
   return [
     "WordCraft has no keyboard setting for its Zotero commands.",
     "",
-    "Without the shortcut, click Add/Edit Citation on WordCraft's Zotero ribbon tab:",
+    "Without the shortcut, click Add/Edit Citation on WordCraft's Citations ribbon tab:",
     "InstantCite opens in its place.",
   ].join("\n");
 }
+
+const HELPER_FAILED =
+  "The shortcut helper could not be started; see Help > Debug Output Logging and the Error Console.";
 
 /** Turn the shortcut on (or move it to another key) and start the helper that holds it. */
 export async function installWordCraftShortcut(
@@ -431,24 +447,38 @@ export async function installWordCraftShortcut(
   if (!isWordCraftHotkeySupported()) {
     return { success: false, message: "The WordCraft shortcut is available on Windows only.", showManual: true };
   }
-  if (!toWordCraftKey(shortcut, "windows")) {
-    return { success: false, message: `"${shortcut}" is not a valid shortcut. Use something like Ctrl+Shift+I.` };
+  if (!isHelperShortcut(shortcut)) {
+    return {
+      success: false,
+      message: `"${shortcut}" cannot be used. Take a letter (A-Z), a digit or F1-F24 together with Ctrl, Alt or Win, ` +
+        "for example Ctrl+Shift+I.",
+    };
+  }
+  const check = await checkWordCraftHotkey(shortcut);
+  if (check !== "ok") {
+    void startWordCraftHotkey(); // keep the shortcut that was on before, if any
+    return check === "error"
+      ? { success: false, message: HELPER_FAILED, showManual: true }
+      : {
+        success: false,
+        message: check === "taken"
+          ? `${shortcut} is already held by another program. Choose another key.`
+          : `"${shortcut}" cannot be used. Choose another key.`,
+      };
   }
   setPref("wordcraftShortcut", shortcut);
   setPref("wordcraftShortcutKeep", true);
   if (!await startWordCraftHotkey()) {
-    return {
-      success: false,
-      message: "The shortcut helper could not be started; see Help > Debug Output Logging and the Error Console.",
-      showManual: true,
-    };
+    return { success: false, message: HELPER_FAILED, showManual: true };
   }
   void removeLegacyBinding();
+  const builtIn = getDefaultBindingConflict(toWordCraftKey(shortcut, "windows") ?? "");
   return {
     success: true,
     message: `${shortcut} now opens InstantCite in WordCraft, whenever Zotero is running. ` +
-      "It presses Add/Edit Citation on WordCraft's Zotero ribbon tab, so no WordCraft restart is needed. " +
-      "In other programs the key keeps its usual meaning.",
+      "It presses Add/Edit Citation on WordCraft's Citations ribbon tab, so no WordCraft restart is needed. " +
+      "In other programs the key keeps its usual meaning." +
+      (builtIn ? ` In WordCraft it replaces the built-in command ${builtIn} while Zotero runs.` : ""),
   };
 }
 
