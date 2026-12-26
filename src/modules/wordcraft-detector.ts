@@ -32,7 +32,7 @@ let cache: { at: number; result: PeerLookupResult } | null = null;
 export type SubprocessRunner = (command: string, args: string[]) => Promise<string>;
 
 function defaultRunner(command: string, args: string[]): Promise<string> {
-  return Zotero.Utilities.Internal.subprocess(command, args);
+  return (Zotero.Utilities.Internal as any).subprocess(command, args);
 }
 
 let runner: SubprocessRunner = defaultRunner;

@@ -73,9 +73,9 @@ export function isHelperShortcut(shortcut: string): boolean {
 }
 
 function createHelperProcess(path: string): any {
-  const exe = Components.classes["@mozilla.org/file/local;1"].createInstance(Components.interfaces.nsIFile);
+  const exe = (Components.classes as any)["@mozilla.org/file/local;1"].createInstance(Components.interfaces.nsIFile);
   exe.initWithPath(path);
-  const proc = Components.classes["@mozilla.org/process/util;1"].createInstance(Components.interfaces.nsIProcess);
+  const proc = (Components.classes as any)["@mozilla.org/process/util;1"].createInstance(Components.interfaces.nsIProcess);
   proc.init(exe);
   proc.startHidden = true;
   return proc;
@@ -102,7 +102,7 @@ export async function checkWordCraftHotkey(shortcut: string): Promise<ShortcutCh
     if (exitCode === 3) return "taken";
     throw new Error(`exit code ${exitCode}`);
   } catch (err) {
-    try { Zotero.logError(`InstantCite for WordCraft: the WordCraft shortcut helper does not run: ${err}`); } catch { /* ignore */ }
+    try { Zotero.logError(`InstantCite for WordCraft: the WordCraft shortcut helper does not run: ${err}` as any); } catch { /* ignore */ }
     return "error";
   }
 }
@@ -129,7 +129,7 @@ export async function startWordCraftHotkey(): Promise<boolean> {
     log(`WordCraft shortcut helper started for ${shortcut}`);
     return true;
   } catch (err) {
-    try { Zotero.logError(`InstantCite for WordCraft: cannot start the WordCraft shortcut helper: ${err}`); } catch { /* ignore */ }
+    try { Zotero.logError(`InstantCite for WordCraft: cannot start the WordCraft shortcut helper: ${err}` as any); } catch { /* ignore */ }
     return false;
   }
 }

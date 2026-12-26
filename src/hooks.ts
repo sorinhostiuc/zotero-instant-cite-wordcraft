@@ -79,7 +79,7 @@ function removeLeftovers() {
 /** By address, not by reference: the cached search window is lost once its page has loaded. */
 function closeOwnWindows() {
   try {
-    for (const win of [...Services.wm.getEnumerator(null)] as Window[]) {
+    for (const win of [...Services.wm.getEnumerator(null as any)] as Window[]) {
       try {
         if (win.location.href.startsWith("chrome://instantcitewc/")) win.close();
       } catch { /* window already going away */ }

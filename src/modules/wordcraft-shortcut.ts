@@ -402,14 +402,14 @@ function getSystem32Exe(name: string): string {
 }
 
 function logError(what: string, err: unknown) {
-  try { Zotero.logError(`InstantCite for WordCraft: WordCraft check, ${what}: ${err}`); } catch { /* ignore */ }
+  try { Zotero.logError(`InstantCite for WordCraft: WordCraft check, ${what}: ${err}` as any); } catch { /* ignore */ }
 }
 
 /** Run `cmd.exe /d /c <args>` without a console window and resolve with its exit code. */
 function runHiddenCmd(args: string[]): Promise<number> {
-  const exe = Components.classes["@mozilla.org/file/local;1"].createInstance(Components.interfaces.nsIFile);
+  const exe = (Components.classes as any)["@mozilla.org/file/local;1"].createInstance(Components.interfaces.nsIFile);
   exe.initWithPath(getSystem32Exe("cmd.exe"));
-  const proc = Components.classes["@mozilla.org/process/util;1"].createInstance(Components.interfaces.nsIProcess);
+  const proc = (Components.classes as any)["@mozilla.org/process/util;1"].createInstance(Components.interfaces.nsIProcess);
   proc.init(exe);
   proc.startHidden = true;
   return new Promise((resolve, reject) => {
