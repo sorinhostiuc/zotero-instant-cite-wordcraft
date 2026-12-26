@@ -64,7 +64,7 @@ function raiseLoadedWindow(win: Window) {
 }
 
 /** Raise an already loaded window to the foreground. */
-function bringToForeground(win: Window) {
+export function bringToForeground(win: Window) {
   activateWindow(win);
   raiseLoadedWindow(win);
 }
@@ -93,7 +93,10 @@ function createDialogWindow(
       win.setTimeout(() => { if (!(win as any).closed) raiseLoadedWindow(win); }, FOREGROUND_RETRY_MS);
     } catch { /* ignore */ }
   }, { once: true } as any);
-  win.addEventListener("unload", () => clearPersistentDialogWindow(win), { once: true } as any);
+  win.addEventListener("unload", () => {
+    // The blank page also unloads when the dialog page replaces it
+    if (win.location?.toString() !== "about:blank") clearPersistentDialogWindow(win);
+  });
   return win;
 }
 

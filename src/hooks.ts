@@ -1,10 +1,12 @@
-import { openSearchDialog } from "./modules/search-dialog";
+import { closeDialogForShutdown, openSearchDialog } from "./modules/search-dialog";
 import { patchCitationDialog, unpatchCitationDialog } from "./modules/integration-patch";
 import { runFixerWithUI, runAuthorRestoreWithUI } from "./modules/creator-fixer";
 import { runDoiFixerWithUI } from "./modules/doi-fixer-dialog";
 import { runBatchAutoUpdateWithUI } from "./modules/auto-updater";
+import { runRestoreWithUI } from "./modules/review-dialog";
 import { updateSelectedItems } from "./modules/item-updater";
 import { startWordCraftShortcut, stopWordCraftShortcut } from "./modules/wordcraft-shortcut";
+import { isShutDown, later, shutdownAll } from "./modules/lifecycle";
 
 const XUL_NS = "http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul";
 
@@ -20,7 +22,9 @@ async function onStartup() {
   // Only wait for core initialization — patchCitationDialog just replaces function
   // references on Zotero.Integration, no DB or UI needed
   await Zotero.initializationPromise;
+  if (isShutDown()) return; // disabled again while Zotero was starting
 
+  removeLeftovers();
   patchCitationDialog();
   void startWordCraftShortcut();
   Zotero.log("[InstantCite WordCraft] Plugin started");
@@ -45,11 +49,11 @@ async function onStartup() {
   }
 
   if (!tryRegisterMenu()) {
-    setTimeout(() => {
+    later(() => {
       Zotero.log("[InstantCite WordCraft] Retrying menu registration (2s fallback)");
       tryRegisterMenu();
     }, 2000);
-    setTimeout(() => {
+    later(() => {
       if (!Zotero.getMainWindow()?.document?.getElementById("instantcitewc-menu-search")) {
         Zotero.log("[InstantCite WordCraft] Final retry menu registration (5s fallback)");
         tryRegisterMenu();
@@ -58,16 +62,58 @@ async function onStartup() {
   }
 }
 
-function onShutdown() {
-  unpatchCitationDialog();
-  stopWordCraftShortcut();
+/**
+ * Versions up to 0.2.7 were replaced without closing their windows. Their menu
+ * items would also keep this version from adding its own. Closing the progress
+ * window is the only signal an old AutoUpdate run listens to.
+ */
+function removeLeftovers() {
   try {
     for (const win of Zotero.getMainWindows()) unregisterMenuAndShortcut(win);
-  } catch { /* ignore during shutdown */ }
+  } catch (e) {
+    Zotero.log("[InstantCite WordCraft] Could not remove old menu items: " + e);
+  }
+  closeOwnWindows();
+}
+
+/** By address, not by reference: the cached search window is lost once its page has loaded. */
+function closeOwnWindows() {
+  try {
+    for (const win of [...Services.wm.getEnumerator(null)] as Window[]) {
+      try {
+        if (win.location.href.startsWith("chrome://instantcitewc/")) win.close();
+      } catch { /* window already going away */ }
+    }
+  } catch (e) {
+    Zotero.log("[InstantCite WordCraft] Could not close the add-on's windows: " + e);
+  }
+}
+
+function onShutdown() {
+  // Each step runs even if another one fails: a half-stopped add-on keeps saving.
+  const steps: Array<() => void> = [
+    shutdownAll,
+    closeDialogForShutdown,
+    closeOwnWindows,
+    unpatchCitationDialog,
+    stopWordCraftShortcut,
+    () => { for (const win of Zotero.getMainWindows()) unregisterMenuAndShortcut(win); },
+    () => {
+      if ((Zotero.InstantCiteWordCraft as any)?.hooks?.onShutdown === onShutdown) delete (Zotero as any).InstantCiteWordCraft;
+    },
+  ];
+  for (const step of steps) {
+    try {
+      step();
+    } catch (e) {
+      Zotero.log("[InstantCite WordCraft] Shutdown step failed: " + e);
+    }
+  }
   Zotero.log("[InstantCite WordCraft] Plugin shutdown");
 }
 
 function onMainWindowLoad(win: { window: Window }) {
+  if (isShutDown()) return;
   Zotero.log("[InstantCite WordCraft] onMainWindowLoad fired");
   try {
     registerMenuAndShortcut(win.window);
@@ -86,6 +132,7 @@ const ELEMENT_IDS = [
   "instantcitewc-menu-fix-dois",
   "instantcitewc-menu-autoupdate",
   "instantcitewc-menu-restore-authors",
+  "instantcitewc-menu-restore-journal",
   "instantcitewc-key-shortcut",
   "instantcitewc-context-separator",
   "instantcitewc-context-update",
@@ -169,6 +216,15 @@ function registerMenuAndShortcut(win: Window) {
   restoreItem.setAttribute("class", "menuitem-iconic");
   restoreItem.addEventListener("command", () => runAuthorRestoreWithUI());
   menuTools.appendChild(restoreItem);
+
+  // Undo of the correction tools, also in a later session
+  const journalItem = doc.createElementNS(XUL_NS, "menuitem") as Element;
+  journalItem.id = "instantcitewc-menu-restore-journal";
+  journalItem.setAttribute("label", "Instant Cite (WordCraft) - Restore from Journal");
+  journalItem.setAttribute("image", "chrome://instantcitewc/content/icons/favicon@0.5x.png");
+  journalItem.setAttribute("class", "menuitem-iconic");
+  journalItem.addEventListener("command", () => runRestoreWithUI());
+  menuTools.appendChild(journalItem);
   Zotero.log("[InstantCite WordCraft] AutoUpdate menu item added to Tools");
 
   // Register Ctrl+Shift+I as a XUL <key> element in Zotero's main keyset,

@@ -21,6 +21,12 @@ import { isHelperShortcut } from "./wordcraft-hotkey";
  * @param onClose - callback after settings are saved (to apply changes)
  */
 export function openSettingsDialog(doc: Document, onClose?: () => void) {
+  const alreadyOpen = doc.querySelector(".settings-modal");
+  if (alreadyOpen) {
+    focusFirstControl(alreadyOpen);
+    return;
+  }
+
   // --- Build modal overlay ---
   const overlay = doc.createElement("div");
   overlay.className = "edit-overlay";
@@ -308,12 +314,28 @@ export function openSettingsDialog(doc: Document, onClose?: () => void) {
 
   modal.appendChild(footer);
   overlay.appendChild(modal);
+  const previousFocus = doc.activeElement as HTMLElement | null;
+  const behind = Array.from(doc.body.children).filter(el => !el.hasAttribute("inert"));
+  behind.forEach(el => el.setAttribute("inert", ""));
   doc.body.appendChild(overlay);
+  focusFirstControl(modal);
 
   // --- Event handlers ---
   const closeModal = () => {
+    doc.defaultView?.removeEventListener("keydown", keepKeysHere, true);
     overlay.remove();
+    behind.forEach(el => el.removeAttribute("inert"));
+    previousFocus?.focus?.();
   };
+
+  // While the panel is open, a key pressed with the focus elsewhere must not
+  // close or send the citation behind it.
+  const keepKeysHere = (e: KeyboardEvent) => {
+    if (overlay.contains(e.target as Node)) return;
+    e.stopImmediatePropagation();
+    if (e.key === "Escape") { e.preventDefault(); closeModal(); }
+  };
+  doc.defaultView?.addEventListener("keydown", keepKeysHere, true);
 
   const saveAndClose = () => {
     // Save sources
@@ -353,6 +375,7 @@ export function openSettingsDialog(doc: Document, onClose?: () => void) {
   overlay.addEventListener("click", (e) => { if (e.target === overlay) closeModal(); });
 
   overlay.addEventListener("keydown", (e: KeyboardEvent) => {
+    e.stopPropagation();
     if (e.key === "Escape") { e.preventDefault(); closeModal(); }
     if (e.key === "Enter") {
       const target = e.target as HTMLElement;
@@ -380,6 +403,10 @@ export function shortcutFromKeyEvent(
   // Copy, paste and the like stay available for editing the field by hand.
   if (e.ctrlKey && !e.altKey && !e.shiftKey && "ACVXZ".includes(key)) return null;
   return isHelperShortcut(shortcut) ? shortcut : null;
+}
+
+function focusFirstControl(modal: Element) {
+  (modal.querySelector("input, select, button") as HTMLElement | null)?.focus();
 }
 
 function createSeparator(doc: Document): HTMLElement {
