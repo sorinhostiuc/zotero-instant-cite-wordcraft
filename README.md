@@ -71,8 +71,8 @@ missing from Customize Keyboard), so the shortcut is held by a small helper prog
 2. In Zotero, open **Tools > Plugins**.
 3. Choose **Install Plugin From File**, select the `.xpi`, and restart Zotero if asked.
 
-Supports Zotero 7 and later, including Zotero 10, on Windows, macOS, and Linux. WordCraft needs its Zotero
-integration enabled (the Citations tab in its ribbon).
+Supports Zotero 7, 9 and later, including Zotero 10, on Windows, macOS, and Linux. WordCraft needs its Zotero
+integration enabled (the Citations tab in its ribbon). Zotero 8 is not supported: it loses memory with every citation command, with or without this add-on, so the add-on stays off there.
 
 ## Development
 
