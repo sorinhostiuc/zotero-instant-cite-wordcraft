@@ -15,6 +15,9 @@ import {
 } from "./wordcraft-shortcut";
 import { detectPlatform, isWordCraftSupported } from "./platform";
 import { isHelperShortcut } from "./wordcraft-hotkey";
+import {
+  getDefaultLinuxShortcuts, getLinuxManualInstructions, LINUX_COMMANDS, readLinuxShortcuts, saveLinuxShortcuts,
+} from "./wordcraft-linux-keys";
 
 /**
  * Open the settings dialog as a modal overlay inside the given document.
@@ -168,11 +171,17 @@ export function openSettingsDialog(doc: Document, onClose?: () => void) {
   const platform = detectPlatform();
   const wordcraftDefaultShortcut = getDefaultWordCraftShortcut(platform);
 
-  let shortcutField: HTMLElement | null = null;
+  const shortcutFields: HTMLElement[] = [];
   let installShortcut: (() => void) | null = null;
 
   // --- WordCraft Integration section ---
-  if (isWordCraftSupported(platform)) {
+  if (platform === "linux") {
+    form.appendChild(createSeparator(doc));
+    const section = createLinuxShortcutSection(doc);
+    form.appendChild(section.element);
+    shortcutFields.push(...section.fields);
+    installShortcut = section.save;
+  } else if (isWordCraftSupported(platform)) {
     form.appendChild(createSeparator(doc));
 
     const wordSection = doc.createElement("div");
@@ -281,7 +290,7 @@ export function openSettingsDialog(doc: Document, onClose?: () => void) {
       wordStatus.style.color = "";
     });
 
-    shortcutField = shortcutInput;
+    shortcutFields.push(shortcutInput);
     installShortcut = () => installBtn.click();
 
     // Hide manual button initially — shown on error
@@ -382,10 +391,111 @@ export function openSettingsDialog(doc: Document, onClose?: () => void) {
       // Enter on a button presses that button.
       if (target?.tagName === "TEXTAREA" || target?.tagName === "BUTTON") return;
       e.preventDefault();
-      if (target && target === shortcutField) { installShortcut?.(); return; }
+      if (target && shortcutFields.includes(target)) { installShortcut?.(); return; }
       saveAndClose();
     }
   });
+}
+
+/** The WordCraft Integration section on Linux, where WordCraft itself holds the keys. */
+export function createLinuxShortcutSection(doc: Document): { element: HTMLElement; fields: HTMLInputElement[]; save: () => void } {
+  const section = doc.createElement("div");
+  section.className = "settings-section";
+
+  const title = doc.createElement("div");
+  title.className = "settings-section-title";
+  title.textContent = "WordCraft Integration";
+  section.appendChild(title);
+
+  const desc = doc.createElement("div");
+  desc.className = "settings-description";
+  desc.textContent =
+    "Keyboard shortcuts for the Zotero commands in WordCraft. They are saved in WordCraft's own settings and " +
+    "work only while WordCraft has the focus. Click a field and press the keys; leave it empty for no shortcut.";
+  section.appendChild(desc);
+
+  const inputs = new Map<string, HTMLInputElement>();
+  for (const { id, label } of LINUX_COMMANDS) {
+    const row = doc.createElement("div");
+    row.style.cssText = "display:flex;gap:8px;margin-top:8px;align-items:center;";
+    const name = doc.createElement("label");
+    name.className = "settings-label";
+    name.style.cssText = "width:170px;";
+    name.textContent = `${label}:`;
+    const input = doc.createElement("input") as HTMLInputElement;
+    input.type = "text";
+    input.id = `instantcitewc-key-${id.split(".").pop()}`;
+    input.className = "settings-number-input";
+    input.style.cssText = "width:160px;font-family:monospace;";
+    input.placeholder = "none";
+    name.setAttribute("for", input.id);
+    input.addEventListener("keydown", (e: KeyboardEvent) => {
+      const pressed = shortcutFromKeyEvent(e);
+      if (!pressed) return;
+      e.preventDefault();
+      e.stopPropagation();
+      input.value = pressed;
+    });
+    inputs.set(id, input);
+    row.append(name, input);
+    section.appendChild(row);
+  }
+
+  const status = doc.createElement("div");
+  status.className = "settings-description";
+  status.style.cssText = "margin-top:6px;white-space:pre-wrap;max-height:200px;overflow-y:auto;";
+  const show = (text: string, ok?: boolean) => {
+    status.textContent = text;
+    status.style.color = ok === undefined ? "" : ok ? "#4caf50" : "#f44336";
+  };
+
+  const fill = (keys: Record<string, string>) => {
+    for (const [id, input] of inputs) input.value = keys[id] || "";
+  };
+  const buttons: HTMLButtonElement[] = [];
+  const apply = async () => {
+    for (const b of buttons) b.disabled = true;
+    show("Saving...");
+    try {
+      const res = await saveLinuxShortcuts(Object.fromEntries([...inputs].map(([id, input]) => [id, input.value])));
+      show(res.message + (res.showManual ? `\n\n${getLinuxManualInstructions()}` : ""), res.success);
+    } catch (err) {
+      show("Error: " + err, false);
+    }
+    for (const b of buttons) b.disabled = false;
+  };
+
+  const row = doc.createElement("div");
+  row.style.cssText = "display:flex;gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap;";
+  const add = (label: string, primary: boolean, before?: () => void) => {
+    const button = doc.createElement("button");
+    button.className = primary ? "footer-btn primary" : "footer-btn";
+    button.style.cssText = "margin:0;";
+    button.textContent = label;
+    button.disabled = true;
+    button.addEventListener("click", (e) => {
+      e.stopPropagation();
+      before?.();
+      void apply();
+    });
+    buttons.push(button);
+    row.appendChild(button);
+  };
+  add("Save Shortcuts", true);
+  add("Restore Default", false, () => fill(getDefaultLinuxShortcuts()));
+  add("Remove All", false, () => fill({}));
+  section.append(row, status);
+
+  // The fields show what WordCraft's settings hold now, also after a change made in WordCraft itself.
+  void readLinuxShortcuts().then(({ keys, warnings }) => {
+    for (const [id, input] of inputs) if (!input.value) input.value = keys[id] || "";
+    if (!keys[LINUX_COMMANDS[0].id]) inputs.get(LINUX_COMMANDS[0].id)!.placeholder = getDefaultLinuxShortcuts()[LINUX_COMMANDS[0].id];
+    if (warnings.length) show(warnings.join("\n"), false);
+  }).catch(err => show(`WordCraft's settings could not be read: ${err?.message || err}`, false)).then(() => {
+    for (const b of buttons) b.disabled = false;
+  });
+
+  return { element: section, fields: [...inputs.values()], save: () => { if (!buttons[0].disabled) buttons[0].click(); } };
 }
 
 /** "Ctrl+Shift+I" for a key press the shortcut helper can hold, null for any other key. */

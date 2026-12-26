@@ -24,7 +24,7 @@ export const WORDCRAFT_CITATION_COMMAND = "ui.zotero.addEditCitation";
 const BACKUP_SUFFIX = ".instantcitewc.bak";
 
 /** WordCraft's built-in bindings (from `wordcraft-cli commands`, v0.21.0). */
-const WORDCRAFT_DEFAULT_BINDINGS: Record<string, string> = {
+export const WORDCRAFT_DEFAULT_BINDINGS: Record<string, string> = {
   "Shift+Enter": "text.lineBreak",
   "Mod+Enter": "text.pageBreak",
   "Mod+Shift+Enter": "text.columnBreak",
@@ -241,7 +241,7 @@ export function toWordCraftKey(shortcut: string, platform: InstantCitePlatform =
 }
 
 /** Order-insensitive comparison key for a WordCraft shortcut. */
-function canonicalKey(key: string): string {
+export function canonicalKey(key: string): string {
   const parts = key.split("+");
   const last = parts.pop()!.toUpperCase();
   return [...parts.map(p => p.toLowerCase()).sort(), last].join("+");

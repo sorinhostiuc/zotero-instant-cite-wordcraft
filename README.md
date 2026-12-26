@@ -17,7 +17,7 @@ search your library and online sources, add a paper to Zotero and cite it in one
 - Shows authors, publication, year, DOI, and abstract before you cite.
 - Can locate an open-access PDF when one is available.
 - Inserts citations in WordCraft and keeps the bibliography linked to Zotero.
-- Gives WordCraft's Zotero Add/Edit Citation a keyboard shortcut (default Ctrl+Shift+I, Windows).
+- Gives WordCraft's Zotero Add/Edit Citation a keyboard shortcut (default Ctrl+Shift+I, Windows and Linux).
 
 ## How WordCraft is recognised
 
@@ -49,7 +49,11 @@ the original Instant Cite. With both installed:
 ## Keyboard shortcut in WordCraft
 
 Open Instant Cite from Zotero (**Tools > Instant Cite (WordCraft) - Search Papers**), open the
-settings and use **WordCraft Integration > Install Shortcut**.
+settings and use **WordCraft Integration**.
+
+### Windows
+
+Use **Install Shortcut**.
 
 WordCraft (checked up to 0.21.0) has no keyboard setting for its Zotero commands (they are ribbon buttons only and are
 missing from Customize Keyboard), so the shortcut is held by a small helper program instead (Windows only):
@@ -64,6 +68,24 @@ missing from Customize Keyboard), so the shortcut is held by a small helper prog
   tabs without pressing anything.
 - Versions up to 0.2.3 wrote the key into WordCraft's `ui.json`, which WordCraft loads but never fires. That
   entry is removed (with a `ui.json.instantcitewc.bak` backup) the next time WordCraft is closed while Zotero runs.
+
+### Linux
+
+WordCraft 0.22 and later can bind keys to its Zotero commands itself, so no helper runs. Click a field, press the
+keys and use **Save Shortcuts**; there is one field each for Add/Edit Citation, Add/Edit Bibliography and Refresh.
+**Restore Default** sets Ctrl+Shift+I for Add/Edit Citation, and **Remove All** takes the keys away.
+
+- The keys are saved in the `keyboard` setting of `~/.config/wordcraft/config.toml`, with a backup in
+  `config.toml.instantcitewc.bak`. Nothing else in the file changes, and Hyprland's configuration is only read.
+- WordCraft handles the key, so it works only while a WordCraft window has the focus. WordCraft reads its settings
+  when it starts: after a change made while it is open, close and reopen it.
+- A key that WordCraft or Hyprland already uses is refused, with the name of the command that has it. So are
+  Ctrl+Alt+F1 to F12, which switch to a text console.
+- The keys stay in WordCraft when the add-on is turned off or removed, and then open Zotero's own dialog. Use
+  **Remove All** first if you do not want that.
+- With the original Instant Cite installed too, the key opens whichever of the two handles WordCraft citations.
+- Zotero 7 crashes by itself when it runs natively on Wayland, which Omarchy asks for. Start it with
+  `MOZ_ENABLE_WAYLAND=0`, or use Zotero 9 or later.
 
 ## Installation
 

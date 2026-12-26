@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../src/modules/wordcraft-shortcut", () => ({ startWordCraftShortcut: vi.fn(), stopWordCraftShortcut: vi.fn() }));
+vi.mock("../src/modules/wordcraft-shortcut", async (original) => ({
+  ...await original<typeof import("../src/modules/wordcraft-shortcut")>(), startWordCraftShortcut: vi.fn(), stopWordCraftShortcut: vi.fn(),
+}));
 
 /** What bootstrap.js does: a new evaluation of the bundle, then the hooks of the instance */
 async function load() {

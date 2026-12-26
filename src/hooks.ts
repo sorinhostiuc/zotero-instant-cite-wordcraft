@@ -5,6 +5,7 @@ import { runDoiFixerWithUI } from "./modules/doi-fixer-dialog";
 import { runBatchAutoUpdateWithUI } from "./modules/auto-updater";
 import { runRestoreWithUI } from "./modules/review-dialog";
 import { updateSelectedItems } from "./modules/item-updater";
+import { startLinuxShortcuts, stopLinuxShortcuts } from "./modules/wordcraft-linux-keys";
 import { startWordCraftShortcut, stopWordCraftShortcut } from "./modules/wordcraft-shortcut";
 import { isShutDown, later, shutdownAll } from "./modules/lifecycle";
 
@@ -27,6 +28,7 @@ async function onStartup() {
   removeLeftovers();
   patchCitationDialog();
   void startWordCraftShortcut();
+  startLinuxShortcuts();
   Zotero.log("[InstantCite WordCraft] Plugin started");
 
   // Zotero 9 may fire onMainWindowLoad before startup() finishes.
@@ -97,6 +99,7 @@ function onShutdown() {
     closeOwnWindows,
     unpatchCitationDialog,
     stopWordCraftShortcut,
+    stopLinuxShortcuts,
     () => { for (const win of Zotero.getMainWindows()) unregisterMenuAndShortcut(win); },
     () => {
       if ((Zotero.InstantCiteWordCraft as any)?.hooks?.onShutdown === onShutdown) delete (Zotero as any).InstantCiteWordCraft;
