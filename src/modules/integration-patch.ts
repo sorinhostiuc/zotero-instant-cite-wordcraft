@@ -4,6 +4,7 @@
 // plugin can run next to the original InstantCite.
 
 import { openSearchDialogForCitation, prepareSearchDialogForPendingCitation } from "./search-dialog";
+import { dialogWindowLoading } from "./dialog-window-manager";
 import { isInterceptCitations, isWordCraftOnly } from "./preferences";
 import { isWordCraftSession } from "./wordcraft-detector";
 import { config } from "../../package.json";
@@ -156,6 +157,12 @@ export function patchCitationDialog() {
         // io.citation.citationItems is only the single citation being touched —
         // resetting would throw away everything already cited elsewhere.
         addDocumentItemIds(extractCitationItemIds(io?.citation?.citationItems));
+        const loading = dialogWindowLoading();
+        if (loading) {
+          await loading;
+          // Disabled meanwhile: Zotero's own dialog takes the citation
+          if (!patchActive) return original.apply(this, args);
+        }
         return await showInstantCiteForCitation(io);
       } catch (err) {
         Zotero.log("[InstantCite WordCraft] Error in citation intercept: " + err);
@@ -202,6 +209,11 @@ function patchAddCitationAutoEdit() {
       addCitationInProgress = true;
 
       try {
+        const loading = dialogWindowLoading();
+        if (loading) {
+          await loading;
+          if (!patchActive) return await original.apply(this, args);
+        }
         if (prepareSearchDialogForPendingCitation() === "kept") return;
         // Reset per-document state so the search dialog does not show stale
         // "already cited" badges left over from a previous document/session.
