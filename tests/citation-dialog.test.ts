@@ -40,6 +40,8 @@ import * as searchDialog from "../src/modules/search-dialog";
 import { patchCitationDialog, unpatchCitationDialog } from "../src/modules/integration-patch";
 import { __resetPersistentDialogWindowForTests, getPersistentDialogWindow, openFreshDialogWindow } from "../src/modules/dialog-window-manager";
 
+vi.mock("../src/modules/wordcraft-detector", () => ({ isWordCraftSession: async () => true })); // the document is open in WordCraft
+
 const PAGE = readFileSync("addon/chrome/content/instantcite.xhtml", "utf8").replace(/<link[^>]*>/g, "");
 const URL_8 = "chrome://zotero/content/integration/citationDialog.xhtml";
 const tick = (ms = 15) => new Promise(r => setTimeout(r, ms));
@@ -432,6 +434,7 @@ describe("INT-02: a citation always ends", () => {
       ? await (async () => {
         const io = makeIO([{ id: 1 }]);
         const shown = (Zotero as any).Integration.displayDialog(URL_8, "", io, "citation");
+        while (!windows[0]) await tick(0); // WordCraft is recognised first
         return { io, shown, win: windows[0], doc: windows[0].document };
       })()
       : await open([{ id: 1 }]);

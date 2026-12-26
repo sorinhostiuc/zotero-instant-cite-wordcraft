@@ -30,6 +30,8 @@ import { beginOperation } from "../src/modules/lifecycle";
 import { addToZotero } from "../src/modules/zotero-bridge";
 import { au, createItem, installFiles, installZotero } from "./meta-helpers";
 
+vi.mock("../src/modules/wordcraft-detector", () => ({ isWordCraftSession: async () => true })); // the document is open in WordCraft
+
 const page = (name: string) => readFileSync(`addon/chrome/content/${name}`, "utf8").replace(/<link[^>]*>/g, "");
 const PAGES: Record<string, string> = { "instantcite.xhtml": page("instantcite.xhtml"), "doifixer.xhtml": page("doifixer.xhtml") };
 const URL_8 = "chrome://zotero/content/integration/citationDialog.xhtml";
