@@ -259,9 +259,9 @@ function registerItemContextMenu(win: Window) {
   try {
     const doc = win.document;
     // Zotero's item tree context menu — fires on right-click
-    const itemMenu = doc.getElementById("zotero-item-menu");
+    const itemMenu = doc.getElementById("zotero-itemmenu");
     if (!itemMenu) {
-      Zotero.log("[InstantCite WordCraft] zotero-item-menu not found — context menu not registered");
+      Zotero.log("[InstantCite WordCraft] zotero-itemmenu not found — context menu not registered");
       return;
     }
 
