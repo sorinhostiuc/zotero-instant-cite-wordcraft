@@ -13,10 +13,11 @@
  *
  * An entry replaces the command's built-in keys; an empty one takes them away.
  * A key that two commands claim does not reach ours, so conflicts are refused.
- * WordCraft reads the file only when it starts.
+ * WordCraft reads the file only when it starts, and writes all of it back from
+ * memory whenever one of its own settings changes, so it must be closed here.
  */
 
-import { getDefaultWordCraftShortcut, getPref, setPref } from "./preferences";
+import { getDefaultWordCraftShortcut } from "./preferences";
 import { runSubprocess } from "./wordcraft-detector";
 import {
   canonicalKey, getWordCraftConfigDirCandidates, toWordCraftKey, WORDCRAFT_CITATION_COMMAND,
@@ -32,9 +33,8 @@ export const LINUX_COMMANDS: LinuxCommand[] = [
   { id: "ui.zotero.refresh", label: "Refresh" },
 ];
 
-const STATE_PREF = "wordcraftLinuxKeys";
 const BACKUP_SUFFIX = ".instantcitewc.bak";
-const PENDING_CHECK_MS = 10000;
+const PROGRAM_TIMEOUT_MS = 8000;
 
 /** Keys of WordCraft's own window commands, which its command catalog leaves out. */
 const WINDOW_BINDINGS: Record<string, string> = {
@@ -47,7 +47,15 @@ export type Shortcuts = Record<string, string>;
 
 // --- The keyboard setting (pure, unit tested) ---
 
-interface Entry { command: string; keys: string[]; line?: number; extra?: Record<string, unknown> }
+interface Entry {
+  command: string;
+  keys: string[];
+  /** Table: the entry's line, and what follows the value on it (a comment). */
+  line?: number;
+  tail?: string;
+  /** Array: the entry as written; fields we do not know are kept. */
+  raw?: Record<string, unknown>;
+}
 
 interface KeyboardSetting {
   form: "none" | "table" | "array";
@@ -56,32 +64,34 @@ interface KeyboardSetting {
   /** Table: header line and the line after the section. Array: first line and the line after it. */
   start: number;
   end: number;
+  tail?: string;
 }
 
 class UnsupportedSetting extends Error {}
 
+const refuse = (): never => { throw new UnsupportedSetting("WordCraft's keyboard setting has an unknown form"); };
+
 /** Parse the few TOML values WordCraft writes here; anything else is refused, never guessed. */
 function parseValue(text: string, from = 0): { value: any; end: number } {
   let i = from;
-  const fail = (): never => { throw new UnsupportedSetting("WordCraft's keyboard setting has an unknown form"); };
   const space = () => { while (i < text.length && /\s/.test(text[i])) i++; };
   const string = (): string => {
     const quote = text[i++];
     let out = "";
     for (;;) {
-      if (i >= text.length || text[i] === "\n") fail();
+      if (i >= text.length || text[i] === "\n") refuse();
       const c = text[i++];
       if (c === quote) return out;
       if (c === "\\" && quote === "\"") {
         const next = text[i++];
-        if (next !== "\"" && next !== "\\") fail();
+        if (next !== "\"" && next !== "\\") refuse();
         out += next;
       } else out += c;
     }
   };
   const value = (): any => {
     space();
-    if (text.startsWith("\"\"\"", i) || text.startsWith("'''", i)) fail();
+    if (text.startsWith("\"\"\"", i) || text.startsWith("'''", i)) refuse();
     const c = text[i];
     if (c === "\"" || c === "'") return string();
     if (c === "[") {
@@ -93,7 +103,7 @@ function parseValue(text: string, from = 0): { value: any; end: number } {
         out.push(value());
         space();
         if (text[i] === ",") i++;
-        else if (text[i] !== "]") fail();
+        else if (text[i] !== "]") refuse();
       }
     }
     if (c === "{") {
@@ -106,17 +116,17 @@ function parseValue(text: string, from = 0): { value: any; end: number } {
         let name = "";
         if (text[i] === "\"" || text[i] === "'") name = string();
         else if (bare) { name = bare[0]; i += name.length; }
-        else fail();
+        else refuse();
         space();
-        if (text[i++] !== "=") fail();
+        if (text[i++] !== "=") refuse();
         out[name] = value();
         space();
         if (text[i] === ",") i++;
-        else if (text[i] !== "}") fail();
+        else if (text[i] !== "}") refuse();
       }
     }
     const word = /^(true|false|-?\d+)(?![\w.:+-])/.exec(text.slice(i));
-    if (!word) return fail();
+    if (!word) return refuse();
     i += word[0].length;
     return word[0] === "true" ? true : word[0] === "false" ? false : Number(word[0]);
   };
@@ -125,48 +135,94 @@ function parseValue(text: string, from = 0): { value: any; end: number } {
 
 function toKeys(value: unknown): string[] {
   const list = Array.isArray(value) ? value : [value];
-  if (!list.every(k => typeof k === "string")) throw new UnsupportedSetting("WordCraft's keyboard setting has an unknown form");
+  if (!list.every(k => typeof k === "string")) refuse();
   return (list as string[]).filter(Boolean);
 }
 
-const isHeader = (line: string) => /^\s*\[/.test(line);
 const isBlank = (line: string) => /^\s*(#.*)?$/.test(line);
 
-export function readKeyboardSetting(text: string): KeyboardSetting {
-  const lines = text.split("\n");
-  let firstHeader = lines.findIndex(isHeader);
-  if (firstHeader < 0) firstHeader = lines.length;
-  const table = lines.findIndex(l => /^\s*\[\s*["']?keyboard["']?\s*\]\s*(#.*)?$/.test(l));
-  const inline = lines.findIndex((l, n) => n < firstHeader && /^\s*["']?keyboard["']?\s*[=.]/.test(l));
-  const nested = lines.some(l => /^\s*\[\[?\s*["']?keyboard["']?\s*(\.|\]\])/.test(l));
-  if (nested || (table >= 0 && inline >= 0)) throw new UnsupportedSetting("WordCraft's keyboard setting has an unknown form");
-  if (table >= 0) {
-    let end = lines.findIndex((l, n) => n > table && isHeader(l));
-    if (end < 0) end = lines.length;
-    const entries: Entry[] = [];
-    for (let n = table + 1; n < end; n++) {
-      if (isBlank(lines[n])) continue;
-      const m = /^\s*(?:"([^"\\]+)"|'([^']+)'|([\w-]+))\s*=/.exec(lines[n]);
-      if (!m) throw new UnsupportedSetting("WordCraft's keyboard setting has an unknown form");
-      const parsed = parseValue(lines[n], m[0].length);
-      if (!isBlank(lines[n].slice(parsed.end))) throw new UnsupportedSetting("WordCraft's keyboard setting has an unknown form");
-      entries.push({ command: m[1] ?? m[2] ?? m[3], keys: toKeys(parsed.value), line: n });
+/**
+ * First lines of the statements in a TOML file: a value may run over several
+ * lines, and those are neither headers nor settings.
+ */
+export function findStatements(lines: string[]): number[] {
+  const starts: number[] = [];
+  let depth = 0;
+  let open = ""; // the quotes of a multi-line string
+  lines.forEach((line, n) => {
+    if (!depth && !open) starts.push(n);
+    const header = !depth && !open && /^\s*\[/.test(line);
+    for (let i = 0; i < line.length;) {
+      if (open) {
+        if (open === "\"\"\"" && line[i] === "\\") i += 2;
+        else if (line.startsWith(open, i)) {
+          i += 3;
+          while (line[i] === open[0]) i++;
+          open = "";
+        } else i++;
+        continue;
+      }
+      const c = line[i];
+      if (c === "#") break;
+      if (c === "\"" || c === "'") {
+        if (line.startsWith(c.repeat(3), i)) { open = c.repeat(3); i += 3; continue; }
+        i++;
+        while (i < line.length && line[i] !== c) i += c === "\"" && line[i] === "\\" ? 2 : 1;
+        if (i >= line.length) refuse();
+      } else if (!header && (c === "[" || c === "{")) depth++;
+      else if (!header && (c === "]" || c === "}")) depth--;
+      i++;
     }
-    return { form: "table", entries, lines, start: table, end };
+    if (depth < 0) refuse();
+  });
+  if (depth || open) refuse();
+  return starts;
+}
+
+export function readKeyboardSetting(text: string): KeyboardSetting {
+  const lines = text.split("\n").map(l => l.replace(/\r$/, ""));
+  const starts = findStatements(lines);
+  const headers = starts.filter(n => /^\s*\[/.test(lines[n]));
+  // "key\u0062oard" would be the same name: nobody writes that, so it is not read either.
+  if (starts.some(n => /^\s*\[*\s*"[^"]*\\/.test(lines[n]))) refuse();
+  const firstHeader = headers[0] ?? lines.length;
+  const tables = headers.filter(n => /^\s*\[\s*["']?keyboard["']?\s*\]\s*(#.*)?$/.test(lines[n]));
+  const inline = starts.filter(n => n < firstHeader && /^\s*["']?keyboard["']?\s*[=.]/.test(lines[n]));
+  const nested = headers.some(n => /^\s*\[\[?\s*["']?keyboard["']?\s*(\.|\]\s*\])/.test(lines[n]));
+  if (nested || tables.length + inline.length > 1) refuse();
+  const once = (entries: Entry[]) => {
+    const names = entries.filter(isPlain).map(e => e.command);
+    if (new Set(names).size !== names.length) refuse();
+    return entries;
+  };
+  if (tables.length) {
+    const start = tables[0];
+    const end = headers.find(n => n > start) ?? lines.length;
+    const entries: Entry[] = [];
+    for (const n of starts) {
+      if (n <= start || n >= end || isBlank(lines[n])) continue;
+      const m = /^\s*(?:"([^"\\]+)"|'([^']+)'|([\w-]+))\s*=/.exec(lines[n]);
+      if (!m) return refuse();
+      const parsed = parseValue(lines[n], m[0].length);
+      const tail = lines[n].slice(parsed.end);
+      if (!isBlank(tail)) refuse();
+      entries.push({ command: m[1] ?? m[2] ?? m[3], keys: toKeys(parsed.value), line: n, tail });
+    }
+    return { form: "table", entries: once(entries), lines, start, end };
   }
-  if (inline >= 0) {
-    const rest = lines.slice(inline).join("\n");
+  if (inline.length) {
+    const start = inline[0];
+    const rest = lines.slice(start).join("\n");
     const m = /^\s*["']?keyboard["']?\s*=/.exec(rest);
-    if (!m) throw new UnsupportedSetting("WordCraft's keyboard setting has an unknown form");
+    if (!m) return refuse();
     const { value, end } = parseValue(rest, m[0].length);
     const tail = rest.slice(end).split("\n")[0];
-    if (!Array.isArray(value) || !isBlank(tail)) throw new UnsupportedSetting("WordCraft's keyboard setting has an unknown form");
-    const entries = value.map((e: any): Entry => {
-      if (!e || typeof e.command !== "string") throw new UnsupportedSetting("WordCraft's keyboard setting has an unknown form");
-      const { command, keys, ...extra } = e;
-      return { command, keys: toKeys(keys ?? []), extra };
+    if (!Array.isArray(value) || !isBlank(tail)) refuse();
+    const entries = value.map((raw: any): Entry => {
+      if (!raw || typeof raw.command !== "string") refuse();
+      return { command: raw.command, keys: toKeys(raw.keys ?? []), raw };
     });
-    return { form: "array", entries, lines, start: inline, end: inline + rest.slice(0, end).split("\n").length };
+    return { form: "array", entries: once(entries), lines, start, end: start + rest.slice(0, end).split("\n").length, tail };
   }
   return { form: "none", entries: [], lines, start: firstHeader, end: firstHeader };
 }
@@ -182,61 +238,59 @@ function toToml(v: any): string {
   return String(v);
 }
 
-const sameKey = (a: string, b: string) => canonicalKey(a) === canonicalKey(b);
-const isPlain = (e: Entry) => !e.extra || Object.keys(e.extra).length === 0;
+/** WordCraft on Linux reads Ctrl as Mod. */
+const plainKey = (key: string) => canonicalKey(key.replace(/\b(ctrl|control)(?=\s*\+)/gi, "Mod").replace(/\s+/g, ""));
+const sameKey = (a: string, b: string) => plainKey(a) === plainKey(b);
+/** An entry with nothing but a command and its keys; one with more (a scope, say) is not ours to change. */
+function isPlain(e: Entry): boolean {
+  return !e.raw || Object.keys(e.raw).every(k => k === "command" || k === "keys");
+}
 
-/**
- * Take `remove` away from each command and give it `add`. Keys the user gave the
- * command in WordCraft stay, and so does every other line of the file.
- */
-export function rewriteKeyboardSetting(
-  text: string, changes: { command: string; remove: string[]; add: string }[],
-): string {
+const keysOf = (setting: KeyboardSetting, command: string) =>
+  setting.entries.find(e => e.command === command && isPlain(e))?.keys ?? [];
+
+/** Set the keys of these commands. Everything outside the keyboard setting must stay as it is, or nothing is written. */
+export function rewriteKeyboardSetting(text: string, wanted: Map<string, string[]>): string {
   const setting = readKeyboardSetting(text);
-  const { lines } = setting;
-  const next = new Map<string, string[]>();
-  for (const { command, remove, add } of changes) {
-    const old = setting.entries.find(e => e.command === command && isPlain(e))?.keys ?? [];
-    const keys = old.filter(k => !remove.some(r => sameKey(r, k)) && !(add && sameKey(add, k)));
-    if (add) keys.unshift(add);
-    if (keys.join("\n") !== old.join("\n")) next.set(command, keys);
-  }
+  const eol = /\r\n/.test(text) ? "\r\n" : "\n";
+  const next = new Map([...wanted].filter(([c, keys]) => keysOf(setting, c).join("\n") !== keys.join("\n")));
   if (!next.size) return text;
 
-  const entries = setting.entries.map(e => next.has(e.command) && isPlain(e) ? { ...e, keys: next.get(e.command)! } : e);
-  for (const [command, keys] of next) {
-    if (!setting.entries.some(e => e.command === command && isPlain(e))) entries.push({ command, keys });
+  const { lines } = setting;
+  const row = (command: string, keys: string[]) => `${quote(command)} = ${keys.length === 1 ? quote(keys[0]) : toToml(keys)}`;
+  const isNew = ([c, keys]: [string, string[]]) => keys.length && !setting.entries.some(e => e.command === c && isPlain(e));
+  const added = [...next].filter(isNew);
+  let out: string[] = [];
+  if (setting.form === "array") {
+    const list = setting.entries
+      .map(e => isPlain(e) && next.has(e.command) ? { command: e.command, keys: next.get(e.command)! } : e.raw!)
+      .filter(raw => !next.has(raw.command as string) || (raw.keys as string[] | undefined)?.length !== 0);
+    for (const [command, keys] of added) list.push({ command, keys });
+    out = [...lines.slice(0, setting.start), `keyboard = ${toToml(list)}${setting.tail}`, ...lines.slice(setting.end)];
+  } else if (setting.form === "table") {
+    lines.forEach((line, n) => {
+      const entry = setting.entries.find(e => e.line === n);
+      const keys = entry && next.get(entry.command);
+      if (!keys) out.push(line);
+      else if (keys.length) out.push(row(entry!.command, keys) + entry!.tail);
+      if (n === setting.start) out.push(...added.map(([c, k]) => row(c, k)));
+    });
+  } else {
+    out = lines[lines.length - 1] === "" ? lines.slice(0, -1) : [...lines];
+    out.push("", "[keyboard]", ...added.map(([c, k]) => row(c, k)), "");
   }
-  // A Zotero command has no built-in key, so an empty entry for it says nothing.
-  const kept = entries.filter(e => e.keys.length || !next.has(e.command));
+  const result = out.join(eol);
+  checkRewrite(setting, readKeyboardSetting(result), next);
+  return result;
+}
 
-  if (setting.form === "array" || kept.some(e => next.has(e.command) && e.keys.length > 1)) {
-    const array = `keyboard = ${toToml(kept.map(e => ({ command: e.command, keys: e.keys, ...(e.extra ?? {}) })))}`;
-    if (setting.form === "array") {
-      return [...lines.slice(0, setting.start), array, ...lines.slice(setting.end)].join("\n");
-    }
-    const rest = [...lines.slice(0, setting.start), ...lines.slice(setting.end)];
-    let at = rest.findIndex(isHeader);
-    if (at < 0) at = rest.length && rest[rest.length - 1] === "" ? rest.length - 1 : rest.length;
-    return [...rest.slice(0, at), array, ...rest.slice(at)].join("\n");
-  }
-
-  const row = (e: Entry) => `${quote(e.command)} = ${quote(e.keys[0])}`;
-  const fresh = kept.filter(e => next.has(e.command) && e.line === undefined).map(row);
-  if (setting.form === "none") {
-    const body = text === "" || text.endsWith("\n") ? text : text + "\n";
-    return `${body}\n[keyboard]\n${fresh.join("\n")}\n`;
-  }
-  const out: string[] = [];
-  lines.forEach((line, n) => {
-    const entry = setting.entries.find(e => e.line === n);
-    if (entry && next.has(entry.command)) {
-      const after = kept.find(e => e.line === n);
-      if (after) out.push(row(after));
-    } else out.push(line);
-    if (n === setting.start) out.push(...fresh);
-  });
-  return out.join("\n");
+/** A broken file costs the user all WordCraft settings, so the result is read back before it is written. */
+function checkRewrite(before: KeyboardSetting, after: KeyboardSetting, next: Map<string, string[]>) {
+  const others = (s: KeyboardSetting) => [...s.lines.slice(0, s.start), ...s.lines.slice(s.end)].filter(l => l.trim()).join("\n");
+  const entries = (s: KeyboardSetting) => JSON.stringify(s.entries
+    .filter(e => !(isPlain(e) && next.has(e.command))).map(e => [e.command, e.keys, e.raw]));
+  const set = [...next].every(([c, keys]) => keysOf(after, c).join("\n") === keys.join("\n"));
+  if (!set || others(before) !== others(after) || entries(before) !== entries(after)) refuse();
 }
 
 // --- Conflicts (pure, unit tested) ---
@@ -269,6 +323,7 @@ function keyFromCode(code: number): string {
   for (const [first, row] of CODE_ROWS) if (code >= first && code < first + row.length) return row[code - first];
   if (code >= 67 && code <= 76) return `F${code - 66}`;
   if (code === 95 || code === 96) return `F${code - 84}`;
+  if (code >= 191 && code <= 202) return `F${code - 178}`;
   return "";
 }
 
@@ -287,42 +342,26 @@ export function findHyprlandConflict(bindsJson: string, key: string): string | n
   return null;
 }
 
-/** Can WordCraft hold this key? A-Z, 0-9 and F1-F24 with Ctrl or Alt; Shift alone only with a function key. */
+/**
+ * Can WordCraft hold this key? F1-F24 with a modifier, or A-Z and 0-9 with Ctrl
+ * or Alt+Shift. Alt with a letter alone opens the ribbon's KeyTips instead.
+ */
 export function isLinuxShortcut(shortcut: string): boolean {
-  return isHelperShortcut(shortcut) && !/(^|\+)\s*win\s*\+/i.test(shortcut);
+  if (!isHelperShortcut(shortcut) || /(^|\+)\s*win\s*\+/i.test(shortcut)) return false;
+  return !/^\s*alt\s*\+\s*[a-z0-9]\s*$/i.test(shortcut);
 }
 
 /** Ctrl+Alt+F1 to F12 switch to a text console before any program sees them. */
 export function isConsoleKey(key: string): boolean {
-  return /^alt\+mod\+F([1-9]|1[0-2])$/.test(canonicalKey(key));
+  return /^alt\+mod\+F([1-9]|1[0-2])$/.test(plainKey(key));
 }
 
 /** "Mod+Shift+I" as people write it: "Ctrl+Shift+I". */
 export function toUserShortcut(key: string): string {
-  return key.replace(/^Mod(?=\+)/, "Ctrl");
+  return key.replace(/\bMod(?=\+)/, "Ctrl");
 }
 
 // --- Files and programs ---
-
-interface State {
-  /** Keys this add-on gave to each command, in WordCraft's notation. */
-  keys: Shortcuts;
-  /** Set while WordCraft was open at the last change: checked again once it is closed. */
-  pending?: { command: string; remove: string[]; add: string }[];
-}
-
-function loadState(): State {
-  try {
-    const s = JSON.parse(getPref<string>(STATE_PREF) || "{}");
-    return { keys: s.keys ?? {}, pending: s.pending };
-  } catch {
-    return { keys: {} };
-  }
-}
-
-function saveState(state: State) {
-  setPref(STATE_PREF, JSON.stringify(state));
-}
 
 function logError(what: string, err: unknown) {
   try { Zotero.logError(`InstantCite for WordCraft: WordCraft shortcuts, ${what}: ${err}` as any); } catch { /* ignore */ }
@@ -330,13 +369,20 @@ function logError(what: string, err: unknown) {
 
 async function run(name: string, args: string[]): Promise<string | null> {
   const home = Services.dirsvc.get("Home", Components.interfaces.nsIFile).path;
+  const { setTimeout, clearTimeout } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
   for (const dir of ["/usr/bin", "/usr/local/bin", PathUtils.join(home, ".local", "bin")]) {
     const path = PathUtils.join(dir, name);
     if (!await IOUtils.exists(path)) continue;
+    let timer: any;
     try {
-      return await runSubprocess(path, args);
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("no answer")), PROGRAM_TIMEOUT_MS);
+      });
+      return await Promise.race([runSubprocess(path, args), late]);
     } catch (err) {
       logError(name, err);
+    } finally {
+      clearTimeout(timer);
     }
   }
   return null;
@@ -360,9 +406,10 @@ export function listsWordCraftWindow(ps: string): boolean {
   return ps.split("\n").some(l => /^wordcraft$/i.test(l.trim().split("/").pop() || ""));
 }
 
-async function isWordCraftOpen(): Promise<boolean> {
+/** null when the process list cannot be read. */
+async function isWordCraftOpen(): Promise<boolean | null> {
   const out = await run("ps", ["-A", "-o", "comm="]);
-  return out === null || listsWordCraftWindow(out);
+  return out === null ? null : listsWordCraftWindow(out);
 }
 
 async function readBuiltIn(): Promise<Record<string, string>> {
@@ -397,17 +444,17 @@ export function supportsZoteroKeys(version: string | null): boolean {
 async function writeConfig(path: string, before: string, after: string): Promise<void> {
   if (after === before) return;
   const { permissions } = await IOUtils.stat(path) as any;
-  await IOUtils.writeUTF8(path + BACKUP_SUFFIX, before);
+  const backup = path + BACKUP_SUFFIX;
+  await IOUtils.writeUTF8(backup, before);
+  if (permissions) await IOUtils.setPermissions(backup, permissions, false);
   await IOUtils.writeUTF8(path, after, { tmpPath: path + ".instantcitewc.tmp" });
-  if (permissions) {
-    for (const p of [path, path + BACKUP_SUFFIX]) await IOUtils.setPermissions(p, permissions, false);
-  }
+  if (permissions) await IOUtils.setPermissions(path, permissions, false);
 }
 
 export function getLinuxManualInstructions(): string {
   return [
-    "To set the keys in WordCraft itself, search for \"Keyboard Shortcuts\" in WordCraft and look for",
-    "Add/Edit Citation, or close WordCraft and add this to ~/.config/wordcraft/config.toml:",
+    "To set the key by hand, close WordCraft and add this to ~/.config/wordcraft/config.toml",
+    "(under the [keyboard] line, if the file has one):",
     "",
     "[keyboard]",
     `"${WORDCRAFT_CITATION_COMMAND}" = "Mod+Shift+I"`,
@@ -418,7 +465,7 @@ export function getDefaultLinuxShortcuts(): Shortcuts {
   return { [WORDCRAFT_CITATION_COMMAND]: getDefaultWordCraftShortcut("linux") };
 }
 
-/** The keys WordCraft's settings give the commands now, and what is wrong with them. */
+/** The keys WordCraft's settings give the commands now, and what to know about them. */
 export async function readLinuxShortcuts(): Promise<{ keys: Shortcuts; warnings: string[] }> {
   const keys: Shortcuts = {};
   const warnings: string[] = [];
@@ -426,38 +473,28 @@ export async function readLinuxShortcuts(): Promise<{ keys: Shortcuts; warnings:
   if (!path) return { keys, warnings };
   const setting = readKeyboardSetting(await IOUtils.readUTF8(path));
   const [builtIn, binds] = await Promise.all([readBuiltIn(), readHyprlandBinds()]);
-  const own = loadState().keys;
   for (const { id, label } of LINUX_COMMANDS) {
-    const list = setting.entries.find(e => e.command === id && isPlain(e))?.keys ?? [];
-    const key = list.find(k => own[id] && sameKey(k, own[id])) ?? list[0];
-    if (!key) continue;
-    keys[id] = toUserShortcut(key);
-    const inWordCraft = findWordCraftConflict(setting, builtIn, key, [id]);
-    if (inWordCraft) warnings.push(`${keys[id]} (${label}) is also used by WordCraft's ${inWordCraft}.`);
-    const inHyprland = binds ? findHyprlandConflict(binds, key) : null;
-    if (inHyprland) warnings.push(`${keys[id]} (${label}) is taken by Hyprland: ${inHyprland}.`);
+    const list = keysOf(setting, id);
+    if (!list.length) continue;
+    keys[id] = toUserShortcut(list[0]);
+    if (list.length > 1) warnings.push(`${label} also has ${list.slice(1).map(toUserShortcut).join(", ")} in WordCraft.`);
+    for (const key of list) {
+      const inWordCraft = findWordCraftConflict(setting, builtIn, key, [id]);
+      if (inWordCraft) warnings.push(`${toUserShortcut(key)} (${label}) is also used by WordCraft's ${inWordCraft}.`);
+      const inHyprland = binds ? findHyprlandConflict(binds, key) : null;
+      if (inHyprland) warnings.push(`${toUserShortcut(key)} (${label}) is taken by Hyprland: ${inHyprland}.`);
+    }
   }
   return { keys, warnings };
 }
 
-/** Give the commands these keys ("" for none). Nothing is written when any key is unusable. */
+/**
+ * Give the commands the keys shown in the settings window. A key left as it was
+ * is not touched, a changed one replaces it, and an empty field takes all keys
+ * of the command away. Nothing is written when any new key is unusable.
+ */
 export async function saveLinuxShortcuts(wanted: Shortcuts): Promise<ShortcutResult> {
   const fail = (message: string, showManual = false): ShortcutResult => ({ success: false, message, showManual });
-  const next: Shortcuts = {};
-  for (const { id, label } of LINUX_COMMANDS) {
-    const shortcut = (wanted[id] || "").trim();
-    if (!shortcut) continue;
-    if (!isLinuxShortcut(shortcut)) {
-      return fail(`"${shortcut}" cannot be used for ${label}. Take a letter (A-Z), a digit or F1-F24 together with ` +
-        "Ctrl or Alt, for example Ctrl+Shift+I.");
-    }
-    const key = toWordCraftKey(shortcut, "linux")!;
-    if (isConsoleKey(key)) return fail(`${shortcut} switches to a text console on Linux. Choose another key for ${label}.`);
-    const twin = Object.keys(next).find(c => sameKey(next[c], key));
-    if (twin) return fail(`${shortcut} is set for two commands. Choose another key for ${label}.`);
-    next[id] = key;
-  }
-
   if (!supportsZoteroKeys(await run("wordcraft-cli", ["--version"]))) {
     return fail("This needs WordCraft 0.22 or later, which can bind keys to its Zotero commands.");
   }
@@ -466,39 +503,56 @@ export async function saveLinuxShortcuts(wanted: Shortcuts): Promise<ShortcutRes
 
   try {
     const [builtIn, binds] = await Promise.all([readBuiltIn(), readHyprlandBinds()]);
-    const open = await isWordCraftOpen();
-    const state = loadState();
     const text = await IOUtils.readUTF8(path);
     const setting = readKeyboardSetting(text);
-
-    // What the settings window showed for a command is what this replaces, whoever set it.
-    const changes = LINUX_COMMANDS.map(({ id }) => {
-      const list = setting.entries.find(e => e.command === id && isPlain(e))?.keys ?? [];
-      const shown = list.find(k => state.keys[id] && sameKey(k, state.keys[id])) ?? list[0];
-      return { command: id, remove: shown ? [shown] : [], add: next[id] || "" };
-    });
-    const rewritten = rewriteKeyboardSetting(text, changes);
-    const after = readKeyboardSetting(rewritten);
+    const next = new Map<string, string[]>();
+    const changed: { id: string; label: string; key: string }[] = [];
     for (const { id, label } of LINUX_COMMANDS) {
-      if (!next[id]) continue;
-      const shown = toUserShortcut(next[id]);
-      const inWordCraft = findWordCraftConflict(after, builtIn, next[id], [id]);
+      const old = keysOf(setting, id);
+      const shortcut = (wanted[id] || "").trim();
+      if (!shortcut) { next.set(id, []); continue; }
+      if (old.length && sameKey(old[0], shortcut)) { next.set(id, old); continue; }
+      if (!isLinuxShortcut(shortcut)) {
+        return fail(`"${shortcut}" cannot be used for ${label}. Take a letter (A-Z) or a digit together with Ctrl or ` +
+          "Alt+Shift, or F1-F24 with Ctrl, Alt or Shift, for example Ctrl+Shift+I.");
+      }
+      const key = toWordCraftKey(shortcut, "linux")!;
+      if (isConsoleKey(key)) return fail(`${shortcut} switches to a text console on Linux. Choose another key for ${label}.`);
+      next.set(id, [key, ...old.slice(1).filter(k => !sameKey(k, key))]);
+      changed.push({ id, label, key });
+    }
+    for (const [i, { label, key }] of changed.entries()) {
+      if (changed.slice(0, i).some(c => sameKey(c.key, key))) {
+        return fail(`${toUserShortcut(key)} is set for two commands. Choose another key for ${label}.`);
+      }
+    }
+
+    const rewritten = rewriteKeyboardSetting(text, next);
+    const after = readKeyboardSetting(rewritten);
+    for (const { id, label, key } of changed) {
+      const shown = toUserShortcut(key);
+      const inWordCraft = findWordCraftConflict(after, builtIn, key, [id]);
       if (inWordCraft) return fail(`${shown} is already used in WordCraft by ${inWordCraft}. Choose another key for ${label}.`);
-      const inHyprland = binds ? findHyprlandConflict(binds, next[id]) : null;
+      const inHyprland = binds ? findHyprlandConflict(binds, key) : null;
       if (inHyprland) return fail(`${shown} is already used by Hyprland (${inHyprland}). Choose another key for ${label}.`);
     }
 
-    await writeConfig(path, text, rewritten);
-    saveState({ keys: next, ...(open ? { pending: changes } : {}) });
-    if (open) watchPending();
+    if (rewritten !== text) {
+      const open = await isWordCraftOpen();
+      if (open) {
+        return fail("WordCraft is open and would undo the change. Save your documents, close WordCraft and try again.");
+      }
+      if (open === null) return fail("It could not be checked whether WordCraft is closed, so nothing was changed.", true);
+      await writeConfig(path, text, rewritten);
+    }
 
-    const list = LINUX_COMMANDS.filter(c => next[c.id]).map(c => `${toUserShortcut(next[c.id])}: ${c.label}`);
+    const list = LINUX_COMMANDS.filter(c => next.get(c.id)!.length)
+      .map(c => `${next.get(c.id)!.map(toUserShortcut).join(" and ")}: ${c.label}`);
     return {
       success: true,
       message: (list.length ? `Saved in WordCraft's settings. ${list.join(", ")}.` : "WordCraft shortcuts removed.") +
-        (open ? " Close and reopen WordCraft to apply the change." : "") +
         (list.length ? " The keys work only while WordCraft has the focus." : "") +
-        (binds === null ? " Hyprland's own shortcuts could not be checked." : ""),
+        (changed.length && binds === null ? " Hyprland's own shortcuts could not be checked." : ""),
     };
   } catch (err) {
     logError("saving", err);
@@ -506,55 +560,4 @@ export async function saveLinuxShortcuts(wanted: Shortcuts): Promise<ShortcutRes
       ? `${err.message}, so the file was left as it is.`
       : `WordCraft's settings file could not be changed: ${err}`, true);
   }
-}
-
-// --- A change made while WordCraft was open ---
-
-let timer: any = null;
-
-/**
- * WordCraft may write the settings it loaded back when it closes. Once it is
- * closed, put a change made in the meantime back if it got lost.
- */
-export async function settlePending(): Promise<boolean> {
-  const state = loadState();
-  if (!state.pending) return true;
-  try {
-    if (await isWordCraftOpen()) return false;
-    const path = await findConfig();
-    if (path) {
-      const text = await IOUtils.readUTF8(path);
-      await writeConfig(path, text, rewriteKeyboardSetting(text, state.pending));
-    }
-  } catch (err) {
-    logError("finishing a change", err);
-  }
-  saveState({ keys: state.keys });
-  return true;
-}
-
-function watchPending() {
-  if (timer) return;
-  const { setInterval } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
-  let busy = false;
-  timer = setInterval(async () => {
-    if (busy) return;
-    busy = true;
-    try {
-      if (await settlePending()) stopLinuxShortcuts();
-    } finally {
-      busy = false;
-    }
-  }, PENDING_CHECK_MS);
-}
-
-export function startLinuxShortcuts(): void {
-  if (loadState().pending) watchPending();
-}
-
-export function stopLinuxShortcuts(): void {
-  if (!timer) return;
-  const { clearInterval } = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
-  clearInterval(timer);
-  timer = null;
 }

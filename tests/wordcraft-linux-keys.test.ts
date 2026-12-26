@@ -2,13 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setSubprocessRunner } from "../src/modules/wordcraft-detector";
 import {
   findHyprlandConflict, findWordCraftConflict, isConsoleKey, isLinuxShortcut, listsWordCraftWindow, parseCommandCatalog,
-  readKeyboardSetting, readLinuxShortcuts, rewriteKeyboardSetting, saveLinuxShortcuts, settlePending, supportsZoteroKeys,
+  readKeyboardSetting, readLinuxShortcuts, rewriteKeyboardSetting, saveLinuxShortcuts, supportsZoteroKeys,
 } from "../src/modules/wordcraft-linux-keys";
 import { WORDCRAFT_CITATION_COMMAND as CITE } from "../src/modules/wordcraft-shortcut";
 
 const BIB = "ui.zotero.addEditBibliography";
 const REFRESH = "ui.zotero.refresh";
-const set = (text: string, add: string, remove: string[] = []) => rewriteKeyboardSetting(text, [{ command: CITE, remove, add }]);
+const set = (text: string, ...keys: string[]) => rewriteKeyboardSetting(text, new Map([[CITE, keys]]));
 
 const TABLE = `schema_version = 1
 tab = "Home" # mine
@@ -34,47 +34,50 @@ describe("WordCraft's keyboard setting", () => {
     const out = set(TABLE, "Mod+Shift+I");
     expect(out).toBe(TABLE.replace("[keyboard]\n#", `[keyboard]\n"${CITE}" = "Mod+Shift+I"\n#`));
     expect(set(out, "Mod+Shift+I")).toBe(out);
-    expect(set(out, "", ["Mod+Shift+I"])).toBe(TABLE);
+    expect(set(out)).toBe(TABLE);
   });
 
-  it("changes a key in place", () => {
-    const out = set(set(TABLE, "Mod+Shift+I"), "Mod+Alt+Y", ["Shift+Mod+i"]);
-    expect(out).toContain(`"${CITE}" = "Mod+Alt+Y"`);
-    expect(out).not.toContain("Mod+Shift+I");
+  it("changes a key in place and keeps the comment on its line", () => {
+    const mine = `[keyboard]\n"${CITE}" = "Mod+Shift+I" # mine\n`;
+    expect(set(mine, "Mod+Alt+Y")).toBe(mine.replace("Shift+I", "Alt+Y"));
+    expect(set(mine, "Mod+Alt+Y", "Mod+J")).toBe(mine.replace('"Mod+Shift+I"', '["Mod+Alt+Y", "Mod+J"]'));
   });
 
   it("adds the section when there is none", () => {
     expect(set("schema_version = 1\n", "Mod+Shift+I")).toBe(`schema_version = 1\n\n[keyboard]\n"${CITE}" = "Mod+Shift+I"\n`);
-    expect(set("", "Mod+Shift+I")).toBe(`\n[keyboard]\n"${CITE}" = "Mod+Shift+I"\n`);
+    expect(set("a = 1", "Mod+Shift+I")).toBe(`a = 1\n\n[keyboard]\n"${CITE}" = "Mod+Shift+I"\n`);
   });
 
-  it("edits the array form and keeps entries it does not know", () => {
+  it("edits the array form and keeps entries and fields it does not know", () => {
     const out = set(ARRAY, "Mod+Shift+I");
     expect(out.split("\n")[1]).toBe('keyboard = [{ command = "format.bold", keys = ["Mod+B", "Mod+Alt+B"] }, ' +
       `{ command = "x.y", keys = ["F6"], scope = "table" }, { command = "${CITE}", keys = ["Mod+Shift+I"] }]`);
     expect(out.split("\n").slice(2)).toEqual(ARRAY.split("\n").slice(2));
-    expect(readKeyboardSetting(set(out, "", ["Mod+Shift+I"])).entries).toEqual(readKeyboardSetting(ARRAY).entries);
+    expect(readKeyboardSetting(set(out)).entries).toEqual(readKeyboardSetting(ARRAY).entries);
+    const odd = 'keyboard = [{ command = "a", key = "F6" }] # note\n';
+    expect(set(odd, "Mod+J")).toBe(`keyboard = [{ command = "a", key = "F6" }, { command = "${CITE}", keys = ["Mod+J"] }] # note\n`);
   });
 
-  it("keeps a second key the user gave the command in WordCraft", () => {
-    const two = `keyboard = [{ command = "${CITE}", keys = ["Mod+Shift+I", "Mod+Alt+Y"] }]\n`;
-    expect(set(two, "Mod+Alt+J", ["Mod+Shift+I"])).toBe(two.replace("Mod+Shift+I", "Mod+Alt+J"));
-    expect(set(two, "", ["Mod+Shift+I"])).toBe(`keyboard = [{ command = "${CITE}", keys = ["Mod+Alt+Y"] }]\n`);
+  it("keeps CRLF line ends and finds a header with a comment there", () => {
+    const crlf = '[keyboard] # mine\r\n"format.bold" = "Mod+Alt+B"\r\n\r\n[a]\r\nb = 1\r\n';
+    expect(set(crlf, "Mod+Shift+I")).toBe(crlf.replace("# mine\r\n", `# mine\r\n"${CITE}" = "Mod+Shift+I"\r\n`));
   });
 
-  it("moves the table to the array form when a command gets a second key", () => {
-    const out = set(set(TABLE, "Mod+Alt+Y"), "Mod+Shift+I");
-    expect(readKeyboardSetting(out).form).toBe("array");
-    expect(readKeyboardSetting(out).entries.find(e => e.command === CITE)!.keys).toEqual(["Mod+Shift+I", "Mod+Alt+Y"]);
-    expect(out).toContain('"format.smallCaps", keys = []');
-    expect(out).toContain('[fontPicker]\nfavorites = ["[keyboard]"]');
-    expect(out.indexOf("keyboard =")).toBeLessThan(out.indexOf("[fontPicker]"));
+  it("does not take the lines of a longer value for headers or settings", () => {
+    const list = 'x = [\n  ["a"],\n  [ # ]\n  ],\n]\ny = """\n[keyboard]\nkeyboard = 1\n"""\nz = "a]b" # [\n';
+    const array = `${list}keyboard = [{ command = "${CITE}", keys = ["Mod+J"] }]\n[t]\n`;
+    expect(set(array, "Mod+Shift+I")).toBe(array.replace("Mod+J", "Mod+Shift+I"));
+    const table = `${list}[keyboard]\n"${CITE}" = ["Mod+J", "Mod+K"]\n`;
+    expect(set(table, "Mod+Shift+I", "Mod+K")).toBe(table.replace("Mod+J", "Mod+Shift+I"));
+    expect(set(list, "Mod+Shift+I")).toBe(`${list}\n[keyboard]\n"${CITE}" = "Mod+Shift+I"\n`);
   });
 
   it.each([
     "[keyboard.assigned]\n\"a\" = \"b\"\n", "[[keyboard]]\ncommand = \"a\"\n", "keyboard.x = \"y\"\n",
     "[keyboard]\n\"a\" = 3\n", "[keyboard]\n\"a\" = \"\"\"b\"\"\"\n", "keyboard = [\n# note\n]\n", "keyboard = \"x\"\n",
-    "keyboard = [{ command = \"a\", keys = [\"b\"] }",
+    "keyboard = [{ command = \"a\", keys = [\"b\"] }", "\"key\\u0062oard\" = []\n", "[keyboard]\n[a]\n[keyboard]\n",
+    "keyboard = []\n[keyboard]\n", `keyboard = [{ command = "${CITE}", keys = ["F6"] }, { command = "${CITE}", keys = ["F7"] }]\n`,
+    "a = \"\"\"\n[keyboard]\n",
   ])("refuses a form it does not know: %j", (text) => {
     expect(() => set(text, "Mod+Shift+I")).toThrow(/unknown form/);
   });
@@ -92,6 +95,8 @@ describe("conflicts", () => {
     expect(findWordCraftConflict(none, builtIn, "Mod+Shift+I", [CITE])).toBeNull();
     const mine = readKeyboardSetting(TABLE);
     expect(findWordCraftConflict(mine, builtIn, "Alt+Mod+b", [CITE])).toBe("format.bold");
+    const ctrl = readKeyboardSetting('[keyboard]\n"format.bold" = "Ctrl+Shift+I"\n');
+    expect(findWordCraftConflict(ctrl, builtIn, "Mod+Shift+I", [CITE])).toBe("format.bold"); // Ctrl is Mod on Linux
     expect(findWordCraftConflict(mine, builtIn, "Mod+Shift+K", [CITE])).toBeNull(); // the user took it off smallCaps
   });
 
@@ -102,14 +107,15 @@ describe("conflicts", () => {
     expect(findHyprlandConflict(bind({ key: "I", modmask: 69 }), "Mod+Shift+I")).toBeNull(); // Super too
     expect(findHyprlandConflict(bind({ keycode: 11 }), "Mod+Shift+2")).toBe("Mine");
     expect(findHyprlandConflict(bind({ key: "code:75" }), "Mod+Shift+F9")).toBe("Mine");
+    expect(findHyprlandConflict(bind({ keycode: 191 }), "Mod+Shift+F13")).toBe("Mine");
     expect(findHyprlandConflict(bind({ key: "i", submap: "resize" }), "Mod+Shift+I")).toBeNull();
     expect(findHyprlandConflict(bind({ key: "i", non_consuming: true }), "Mod+Shift+I")).toBeNull();
     expect(findHyprlandConflict(bind({ key: "i", description: "", dispatcher: "exec", arg: "foo" }), "Mod+Shift+I")).toBe("exec foo");
   });
 
   it("accepts only keys WordCraft can hold", () => {
-    expect(["Ctrl+Shift+I", "Alt+7", "Shift+F6", "Ctrl+Alt+F9"].every(isLinuxShortcut)).toBe(true);
-    expect(["I", "Shift+I", "F6", "Win+Shift+I", "Ctrl+Win+I", "Ctrl+Enter", ""].some(isLinuxShortcut)).toBe(false);
+    expect(["Ctrl+Shift+I", "Ctrl+Alt+7", "Alt+Shift+Y", "Shift+F6", "Alt+F6"].every(isLinuxShortcut)).toBe(true);
+    expect(["I", "Alt+H", "alt + 7", "Shift+I", "F6", "Win+Shift+I", "Ctrl+Win+I", "Ctrl+Enter", ""].some(isLinuxShortcut)).toBe(false);
     expect(["Mod+Alt+F9", "Alt+Mod+F12"].every(isConsoleKey)).toBe(true);
     expect(["Mod+Alt+F13", "Mod+F9", "Mod+Alt+Shift+F9", "Mod+Alt+J"].some(isConsoleKey)).toBe(false);
   });
@@ -126,7 +132,7 @@ describe("saving", () => {
   const CONFIG = "/home/u/.config/wordcraft/config.toml";
   let files: Record<string, string>;
   let prefs: Record<string, unknown>;
-  let open: boolean;
+  let open: boolean | null;
   let version: string;
   let binds: string;
   let modes: Record<string, number>;
@@ -152,8 +158,9 @@ describe("saving", () => {
       writeUTF8: async (p: string, t: string) => { files[p] = t; }, stat: async () => ({ permissions: 0o600 }),
       setPermissions: async (p: string, m: number) => { modes[p] = m; },
     });
-    vi.stubGlobal("ChromeUtils", { importESModule: () => ({ setInterval: () => 1, clearInterval: () => {} }) });
+    vi.stubGlobal("ChromeUtils", { importESModule: () => ({ setTimeout, clearTimeout }) });
     setSubprocessRunner(async (cmd, args) => {
+      if (cmd.endsWith("ps") && open === null) throw new Error("no ps");
       if (cmd.endsWith("ps")) return open ? "zotero\nwordcraft\n" : "zotero\nwordcraft-cli\n";
       if (cmd.endsWith("hyprctl")) return binds;
       return args[0] === "--version" ? version : JSON.stringify([{ id: "format.smallCaps", shortcut: "Mod+Shift+K" }, { id: "edit.redo", shortcut: "Mod+Y" }]);
@@ -165,7 +172,6 @@ describe("saving", () => {
     const res = await saveLinuxShortcuts({ [CITE]: "Ctrl+Shift+I", [BIB]: "ctrl+shift+b" });
     expect(res).toMatchObject({ success: true });
     expect(res.message).toContain("Ctrl+Shift+I: Add/Edit Citation, Ctrl+Shift+B: Add/Edit Bibliography");
-    expect(res.message).not.toContain("reopen");
     expect((await readLinuxShortcuts()).keys).toEqual({ [CITE]: "Ctrl+Shift+I", [BIB]: "Ctrl+Shift+B" });
     expect(files[`${CONFIG}.instantcitewc.bak`]).toBe(TABLE);
     expect(modes[CONFIG]).toBe(0o600);
@@ -190,11 +196,27 @@ describe("saving", () => {
     expect(Object.keys(files)).toHaveLength(4);
   });
 
-  it("swaps keys between commands and sees a user's extra key on another of them", async () => {
+  it("swaps keys between commands and sees a second key of another of them", async () => {
     await saveLinuxShortcuts({ [CITE]: "Ctrl+Alt+J", [BIB]: "Ctrl+Alt+L" });
     expect((await saveLinuxShortcuts({ [CITE]: "Ctrl+Alt+L", [BIB]: "Ctrl+Alt+J" })).success).toBe(true);
     files[CONFIG] = `keyboard = [{ command = "${CITE}", keys = ["Mod+Alt+L", "Mod+Alt+U"] }]\n`;
     expect((await saveLinuxShortcuts({ [CITE]: "Ctrl+Alt+L", [BIB]: "Ctrl+Alt+U" })).message).toContain(CITE);
+  });
+
+  it("names a second key, keeps it on a change and takes it away with the last one", async () => {
+    files[CONFIG] = `keyboard = [{ command = "${CITE}", keys = ["Mod+Shift+I", "Mod+Alt+Y"] }]\n`;
+    expect(await readLinuxShortcuts()).toEqual({ keys: { [CITE]: "Ctrl+Shift+I" }, warnings: ["Add/Edit Citation also has Ctrl+Alt+Y in WordCraft."] });
+    expect((await saveLinuxShortcuts({ [CITE]: "Ctrl+Alt+J" })).message).toContain("Ctrl+Alt+J and Ctrl+Alt+Y: Add/Edit Citation");
+    expect((await saveLinuxShortcuts({})).message).toBe("WordCraft shortcuts removed.");
+    expect(files[CONFIG]).toBe("keyboard = []\n");
+  });
+
+  it("leaves a key it would not accept itself when that field was not changed", async () => {
+    files[CONFIG] = `[keyboard]\n"${CITE}" = "Shift+Mod+Enter"\n`;
+    const shown = (await readLinuxShortcuts()).keys[CITE];
+    expect(shown).toBe("Shift+Ctrl+Enter");
+    expect((await saveLinuxShortcuts({ [CITE]: shown, [BIB]: "Ctrl+Alt+J" })).success).toBe(true);
+    expect(files[CONFIG]).toContain(`"${CITE}" = "Shift+Mod+Enter"`);
   });
 
   it("reports a conflict that came up later", async () => {
@@ -203,20 +225,21 @@ describe("saving", () => {
     expect((await readLinuxShortcuts()).warnings).toEqual(["Ctrl+Shift+I (Add/Edit Citation) is taken by Hyprland: Screenshot."]);
   });
 
-  it("puts a change back when WordCraft, open at the time, wrote its old settings on closing", async () => {
+  it("changes nothing while WordCraft is open or when that cannot be checked", async () => {
     open = true;
-    expect((await saveLinuxShortcuts({ [CITE]: "Ctrl+Shift+I" })).message).toContain("Close and reopen WordCraft");
-    files[CONFIG] = TABLE.replace("Home", "Citations");
-    expect(await settlePending()).toBe(false);
-    expect(files[CONFIG]).not.toContain(CITE);
-    open = false;
-    expect(await settlePending()).toBe(true);
-    expect(files[CONFIG]).toContain(`"${CITE}" = "Mod+Shift+I"`);
-    expect(files[CONFIG]).toContain("Citations");
-    // Settled: a key the user removes in WordCraft later stays removed.
-    files[CONFIG] = TABLE;
-    expect(await settlePending()).toBe(true);
+    expect(await saveLinuxShortcuts({ [CITE]: "Ctrl+Shift+I" })).toMatchObject({ success: false, message: expect.stringContaining("close WordCraft") });
+    open = null;
+    expect((await saveLinuxShortcuts({ [CITE]: "Ctrl+Shift+I" })).message).toContain("nothing was changed");
     expect(files[CONFIG]).toBe(TABLE);
+  });
+
+  it("goes on when Hyprland or WordCraft's command list do not answer", async () => {
+    vi.useFakeTimers();
+    setSubprocessRunner((cmd) => cmd.endsWith("ps") ? Promise.resolve("zotero\n") : new Promise(() => {}));
+    const saved = saveLinuxShortcuts({ [CITE]: "Ctrl+Shift+I" });
+    await vi.advanceTimersByTimeAsync(30000);
+    vi.useRealTimers();
+    expect((await saved).message).toContain("Hyprland's own shortcuts could not be checked");
   });
 
   it("refuses an old WordCraft, a missing file and a form it does not know", async () => {

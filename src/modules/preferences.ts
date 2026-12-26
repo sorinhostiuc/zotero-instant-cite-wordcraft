@@ -54,9 +54,6 @@ const DEFAULTS: Record<string, string | number | boolean> = {
   // Run the helper that holds that shortcut (set by Install Shortcut, cleared by Remove)
   "wordcraftShortcutKeep": false,
 
-  // Linux: the keys this add-on gave to WordCraft's Zotero commands, as JSON (see wordcraft-linux-keys.ts)
-  "wordcraftLinuxKeys": "",
-
   // AutoUpdate mode: "silent", "preview", "hybrid"
   "autoUpdateMode": "hybrid",
 

@@ -411,7 +411,8 @@ export function createLinuxShortcutSection(doc: Document): { element: HTMLElemen
   desc.className = "settings-description";
   desc.textContent =
     "Keyboard shortcuts for the Zotero commands in WordCraft. They are saved in WordCraft's own settings and " +
-    "work only while WordCraft has the focus. Click a field and press the keys; leave it empty for no shortcut.";
+    "work only while WordCraft has the focus. Close WordCraft, click a field and press the keys; leave it empty " +
+    "for no shortcut.";
   section.appendChild(desc);
 
   const inputs = new Map<string, HTMLInputElement>();
@@ -482,14 +483,15 @@ export function createLinuxShortcutSection(doc: Document): { element: HTMLElemen
     row.appendChild(button);
   };
   add("Save Shortcuts", true);
-  add("Restore Default", false, () => fill(getDefaultLinuxShortcuts()));
+  add("Restore Default", false, () => {
+    for (const [id, key] of Object.entries(getDefaultLinuxShortcuts())) inputs.get(id)!.value = key;
+  });
   add("Remove All", false, () => fill({}));
   section.append(row, status);
 
   // The fields show what WordCraft's settings hold now, also after a change made in WordCraft itself.
   void readLinuxShortcuts().then(({ keys, warnings }) => {
     for (const [id, input] of inputs) if (!input.value) input.value = keys[id] || "";
-    if (!keys[LINUX_COMMANDS[0].id]) inputs.get(LINUX_COMMANDS[0].id)!.placeholder = getDefaultLinuxShortcuts()[LINUX_COMMANDS[0].id];
     if (warnings.length) show(warnings.join("\n"), false);
   }).catch(err => show(`WordCraft's settings could not be read: ${err?.message || err}`, false)).then(() => {
     for (const b of buttons) b.disabled = false;

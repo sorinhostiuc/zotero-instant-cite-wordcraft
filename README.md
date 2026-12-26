@@ -73,19 +73,40 @@ missing from Customize Keyboard), so the shortcut is held by a small helper prog
 
 WordCraft 0.22 and later can bind keys to its Zotero commands itself, so no helper runs. Click a field, press the
 keys and use **Save Shortcuts**; there is one field each for Add/Edit Citation, Add/Edit Bibliography and Refresh.
-**Restore Default** sets Ctrl+Shift+I for Add/Edit Citation, and **Remove All** takes the keys away.
+**Restore Default** sets Ctrl+Shift+I for Add/Edit Citation and leaves the other two alone. **Remove All** takes away
+every key of the three commands, also one you set in WordCraft itself.
 
-- The keys are saved in the `keyboard` setting of `~/.config/wordcraft/config.toml`, with a backup in
-  `config.toml.instantcitewc.bak`. Nothing else in the file changes, and Hyprland's configuration is only read.
-- WordCraft handles the key, so it works only while a WordCraft window has the focus. WordCraft reads its settings
-  when it starts: after a change made while it is open, close and reopen it.
+- The keys are saved in the `keyboard` setting of `~/.config/wordcraft/config.toml`; the file as it was before the last
+  change is kept in `config.toml.instantcitewc.bak`. Your other WordCraft settings and shortcuts stay as they are, and
+  Hyprland's configuration is only read.
+- WordCraft handles the key, so it works only while a WordCraft window has the focus. Close WordCraft before you save:
+  it writes its settings back from memory and would undo the change.
 - A key that WordCraft or Hyprland already uses is refused, with the name of the command that has it. So are
-  Ctrl+Alt+F1 to F12, which switch to a text console.
+  Ctrl+Alt+F1 to F12, which switch to a text console, and Alt with a single letter or digit, which opens WordCraft's
+  KeyTips.
 - The keys stay in WordCraft when the add-on is turned off or removed, and then open Zotero's own dialog. Use
   **Remove All** first if you do not want that.
 - With the original Instant Cite installed too, the key opens whichever of the two handles WordCraft citations.
 - Zotero 7 crashes by itself when it runs natively on Wayland, which Omarchy asks for. Start it with
   `MOZ_ENABLE_WAYLAND=0`, or use Zotero 9 or later.
+
+## Floating windows in Hyprland
+
+A tiling window manager gives the citation window and Zotero's progress bar a tile of their own, which shrinks the
+document. In Hyprland 0.57 with a Lua configuration (Omarchy, for example), these rules in `~/.config/hypr/hyprland.lua`
+make them float:
+
+```lua
+hl.window_rule({
+  match = { class = "^Zotero$", initial_title = "^(Zotero Instant Cite|Zotero - .+)$" },
+  float = true, center = true,
+})
+-- Zotero's progress bar opens without a title
+hl.window_rule({
+  match = { class = "^Zotero$", initial_title = "^$" },
+  float = true, no_initial_focus = true, move = { "(monitor_w-window_w)/2", "(monitor_h-window_h-60)" },
+})
+```
 
 ## Installation
 
