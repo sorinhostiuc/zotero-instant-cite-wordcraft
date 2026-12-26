@@ -10,6 +10,7 @@ search your library and online sources, add a paper to Zotero and cite it in one
 ## What it does
 
 - Searches by title, author, keyword, DOI, ISBN, or PMID.
+- Selects the reference for you when you search for its DOI, or when a search finds only one.
 - Takes a web link: a DOI, PMID or OpenAlex ID in the link is looked up directly; otherwise Zotero's own translators read the page, as the Zotero Connector would, and the reference is saved with every field they fill.
 - Merge turns two or more selected references into one, from the library or from an online source. You choose the one to keep; it keeps its item type.
 - Advanced search narrows a query by title, author, DOI or ISBN, document type, and year or year range.
