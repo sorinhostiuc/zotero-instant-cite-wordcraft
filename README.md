@@ -72,7 +72,7 @@ missing from Customize Keyboard), so the shortcut is held by a small helper prog
 3. Choose **Install Plugin From File**, select the `.xpi`, and restart Zotero if asked.
 
 Supports Zotero 7, 9 and later, including Zotero 10, on Windows, macOS, and Linux. WordCraft needs its Zotero
-integration enabled (the Citations tab in its ribbon). Zotero 8 is not supported: it loses memory with every citation command, with or without this add-on, so the add-on stays off there.
+integration enabled (the Citations tab in its ribbon). Zotero 8 is not supported: with styles such as APA or Chicago it keeps about 100 MB of memory for every document in which you cite, with or without this add-on, so the add-on stays off there.
 
 ## Development
 
