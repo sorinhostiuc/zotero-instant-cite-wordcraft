@@ -82,8 +82,8 @@ every key of the three commands, also one you set in WordCraft itself.
 - WordCraft handles the key, so it works only while a WordCraft window has the focus. Close WordCraft before you save:
   it writes its settings back from memory and would undo the change.
 - A key that WordCraft or Hyprland already uses is refused, with the name of the command that has it. So are
-  Ctrl+Alt+F1 to F12, which switch to a text console, and Alt with a single letter or digit, which opens WordCraft's
-  KeyTips.
+  Ctrl+Alt+F1 to F12, which switch to a text console, and letters or digits
+  without Ctrl, which WordCraft keeps for its KeyTips or does not pass on.
 - The keys stay in WordCraft when the add-on is turned off or removed, and then open Zotero's own dialog. Use
   **Remove All** first if you do not want that.
 - With the original Instant Cite installed too, the key opens whichever of the two handles WordCraft citations.

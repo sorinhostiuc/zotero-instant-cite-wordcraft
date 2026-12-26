@@ -453,12 +453,14 @@ export function createLinuxShortcutSection(doc: Document): { element: HTMLElemen
   const fill = (keys: Record<string, string>) => {
     for (const [id, input] of inputs) input.value = keys[id] || "";
   };
+  let shown: Record<string, string> = {};
   const buttons: HTMLButtonElement[] = [];
   const apply = async () => {
     for (const b of buttons) b.disabled = true;
     show("Saving...");
     try {
-      const res = await saveLinuxShortcuts(Object.fromEntries([...inputs].map(([id, input]) => [id, input.value])));
+      const res = await saveLinuxShortcuts(Object.fromEntries([...inputs].map(([id, input]) => [id, input.value])), shown);
+      if (res.current) fill(shown = res.current);
       show(res.message + (res.showManual ? `\n\n${getLinuxManualInstructions()}` : ""), res.success);
     } catch (err) {
       show("Error: " + err, false);
@@ -491,6 +493,7 @@ export function createLinuxShortcutSection(doc: Document): { element: HTMLElemen
 
   // The fields show what WordCraft's settings hold now, also after a change made in WordCraft itself.
   void readLinuxShortcuts().then(({ keys, warnings }) => {
+    shown = keys;
     for (const [id, input] of inputs) if (!input.value) input.value = keys[id] || "";
     if (warnings.length) show(warnings.join("\n"), false);
   }).catch(err => show(`WordCraft's settings could not be read: ${err?.message || err}`, false)).then(() => {

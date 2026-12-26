@@ -238,8 +238,9 @@ function toToml(v: any): string {
   return String(v);
 }
 
-/** WordCraft on Linux reads Ctrl as Mod. */
-const plainKey = (key: string) => canonicalKey(key.replace(/\b(ctrl|control)(?=\s*\+)/gi, "Mod").replace(/\s+/g, ""));
+/** WordCraft on Linux reads these names as Mod, and Option as Alt. */
+const plainKey = (key: string) => canonicalKey(key.replace(/\s+/g, "")
+  .replace(/\b(ctrl|control|cmd|command|meta)(?=\+)/gi, "Mod").replace(/\boption(?=\+)/gi, "Alt"));
 const sameKey = (a: string, b: string) => plainKey(a) === plainKey(b);
 /** An entry with nothing but a command and its keys; one with more (a scope, say) is not ours to change. */
 function isPlain(e: Entry): boolean {
@@ -309,7 +310,7 @@ export function findWordCraftConflict(
   setting: Pick<KeyboardSetting, "entries">, builtIn: Record<string, string>, key: string, ours: string[],
 ): string | null {
   const custom = setting.entries.find(e => !(ours.includes(e.command) && isPlain(e)) && e.keys.some(k => sameKey(k, key)));
-  if (custom) return custom.command;
+  if (custom) return LINUX_COMMANDS.find(c => c.id === custom.command)?.label ?? custom.command;
   const overridden = new Set(setting.entries.filter(isPlain).map(e => e.command));
   const hit = Object.entries({ ...WINDOW_BINDINGS, ...builtIn }).find(([k, id]) => sameKey(k, key) && !overridden.has(id));
   return hit ? hit[1] : null;
@@ -343,12 +344,13 @@ export function findHyprlandConflict(bindsJson: string, key: string): string | n
 }
 
 /**
- * Can WordCraft hold this key? F1-F24 with a modifier, or A-Z and 0-9 with Ctrl
- * or Alt+Shift. Alt with a letter alone opens the ribbon's KeyTips instead.
+ * Does this key work in WordCraft? F1-F24 with a modifier, or A-Z and 0-9 with
+ * Ctrl. Alt with a letter opens the ribbon's KeyTips, and Alt+Shift with a
+ * letter never reaches the command (WordCraft 0.22).
  */
 export function isLinuxShortcut(shortcut: string): boolean {
   if (!isHelperShortcut(shortcut) || /(^|\+)\s*win\s*\+/i.test(shortcut)) return false;
-  return !/^\s*alt\s*\+\s*[a-z0-9]\s*$/i.test(shortcut);
+  return /\+\s*F\d+\s*$/i.test(shortcut) || /(^|\+)\s*ctrl\s*\+/i.test(shortcut);
 }
 
 /** Ctrl+Alt+F1 to F12 switch to a text console before any program sees them. */
@@ -465,35 +467,41 @@ export function getDefaultLinuxShortcuts(): Shortcuts {
   return { [WORDCRAFT_CITATION_COMMAND]: getDefaultWordCraftShortcut("linux") };
 }
 
-/** The keys WordCraft's settings give the commands now, and what to know about them. */
-export async function readLinuxShortcuts(): Promise<{ keys: Shortcuts; warnings: string[] }> {
-  const keys: Shortcuts = {};
+const shownKeys = (setting: KeyboardSetting): Shortcuts => Object.fromEntries(
+  LINUX_COMMANDS.flatMap(({ id }) => keysOf(setting, id).slice(0, 1).map(key => [id, toUserShortcut(key)])));
+
+/** Keys our commands have that cannot work, because something else uses them too. */
+function conflictWarnings(setting: KeyboardSetting, builtIn: Record<string, string>, binds: string | null): string[] {
   const warnings: string[] = [];
-  const path = await findConfig();
-  if (!path) return { keys, warnings };
-  const setting = readKeyboardSetting(await IOUtils.readUTF8(path));
-  const [builtIn, binds] = await Promise.all([readBuiltIn(), readHyprlandBinds()]);
   for (const { id, label } of LINUX_COMMANDS) {
-    const list = keysOf(setting, id);
-    if (!list.length) continue;
-    keys[id] = toUserShortcut(list[0]);
-    if (list.length > 1) warnings.push(`${label} also has ${list.slice(1).map(toUserShortcut).join(", ")} in WordCraft.`);
-    for (const key of list) {
+    for (const key of keysOf(setting, id)) {
       const inWordCraft = findWordCraftConflict(setting, builtIn, key, [id]);
       if (inWordCraft) warnings.push(`${toUserShortcut(key)} (${label}) is also used by WordCraft's ${inWordCraft}.`);
       const inHyprland = binds ? findHyprlandConflict(binds, key) : null;
       if (inHyprland) warnings.push(`${toUserShortcut(key)} (${label}) is taken by Hyprland: ${inHyprland}.`);
     }
   }
-  return { keys, warnings };
+  return warnings;
+}
+
+/** The keys WordCraft's settings give the commands now, and what to know about them. */
+export async function readLinuxShortcuts(): Promise<{ keys: Shortcuts; warnings: string[] }> {
+  const path = await findConfig();
+  if (!path) return { keys: {}, warnings: [] };
+  const setting = readKeyboardSetting(await IOUtils.readUTF8(path));
+  const [builtIn, binds] = await Promise.all([readBuiltIn(), readHyprlandBinds()]);
+  const further = LINUX_COMMANDS.map(({ id, label }) => ({ label, keys: keysOf(setting, id).slice(1) })).filter(f => f.keys.length)
+    .map(f => `${f.label} also has ${f.keys.map(toUserShortcut).join(", ")} in WordCraft.`);
+  return { keys: shownKeys(setting), warnings: [...further, ...conflictWarnings(setting, builtIn, binds)] };
 }
 
 /**
  * Give the commands the keys shown in the settings window. A key left as it was
  * is not touched, a changed one replaces it, and an empty field takes all keys
- * of the command away. Nothing is written when any new key is unusable.
+ * of the command away. Nothing is written when any new key is unusable, or when
+ * the settings no longer hold the keys the window showed (`shown`).
  */
-export async function saveLinuxShortcuts(wanted: Shortcuts): Promise<ShortcutResult> {
+export async function saveLinuxShortcuts(wanted: Shortcuts, shown: Shortcuts): Promise<ShortcutResult & { current?: Shortcuts }> {
   const fail = (message: string, showManual = false): ShortcutResult => ({ success: false, message, showManual });
   if (!supportsZoteroKeys(await run("wordcraft-cli", ["--version"]))) {
     return fail("This needs WordCraft 0.22 or later, which can bind keys to its Zotero commands.");
@@ -505,6 +513,10 @@ export async function saveLinuxShortcuts(wanted: Shortcuts): Promise<ShortcutRes
     const [builtIn, binds] = await Promise.all([readBuiltIn(), readHyprlandBinds()]);
     const text = await IOUtils.readUTF8(path);
     const setting = readKeyboardSetting(text);
+    const current = shownKeys(setting);
+    if (LINUX_COMMANDS.some(({ id }) => (current[id] || "") !== (shown[id] || ""))) {
+      return { ...fail("The shortcuts were changed in WordCraft in the meantime. The fields now show them; make your change again."), current };
+    }
     const next = new Map<string, string[]>();
     const changed: { id: string; label: string; key: string }[] = [];
     for (const { id, label } of LINUX_COMMANDS) {
@@ -513,8 +525,8 @@ export async function saveLinuxShortcuts(wanted: Shortcuts): Promise<ShortcutRes
       if (!shortcut) { next.set(id, []); continue; }
       if (old.length && sameKey(old[0], shortcut)) { next.set(id, old); continue; }
       if (!isLinuxShortcut(shortcut)) {
-        return fail(`"${shortcut}" cannot be used for ${label}. Take a letter (A-Z) or a digit together with Ctrl or ` +
-          "Alt+Shift, or F1-F24 with Ctrl, Alt or Shift, for example Ctrl+Shift+I.");
+        return fail(`"${shortcut}" cannot be used for ${label}. Take a letter (A-Z) or a digit together with Ctrl, ` +
+          "or F1-F24 with Ctrl, Alt or Shift, for example Ctrl+Shift+I.");
       }
       const key = toWordCraftKey(shortcut, "linux")!;
       if (isConsoleKey(key)) return fail(`${shortcut} switches to a text console on Linux. Choose another key for ${label}.`);
@@ -530,11 +542,11 @@ export async function saveLinuxShortcuts(wanted: Shortcuts): Promise<ShortcutRes
     const rewritten = rewriteKeyboardSetting(text, next);
     const after = readKeyboardSetting(rewritten);
     for (const { id, label, key } of changed) {
-      const shown = toUserShortcut(key);
+      const name = toUserShortcut(key);
       const inWordCraft = findWordCraftConflict(after, builtIn, key, [id]);
-      if (inWordCraft) return fail(`${shown} is already used in WordCraft by ${inWordCraft}. Choose another key for ${label}.`);
+      if (inWordCraft) return fail(`${name} is already used in WordCraft by ${inWordCraft}. Choose another key for ${label}.`);
       const inHyprland = binds ? findHyprlandConflict(binds, key) : null;
-      if (inHyprland) return fail(`${shown} is already used by Hyprland (${inHyprland}). Choose another key for ${label}.`);
+      if (inHyprland) return fail(`${name} is already used by Hyprland (${inHyprland}). Choose another key for ${label}.`);
     }
 
     if (rewritten !== text) {
@@ -543,16 +555,21 @@ export async function saveLinuxShortcuts(wanted: Shortcuts): Promise<ShortcutRes
         return fail("WordCraft is open and would undo the change. Save your documents, close WordCraft and try again.");
       }
       if (open === null) return fail("It could not be checked whether WordCraft is closed, so nothing was changed.", true);
+      if (await IOUtils.readUTF8(path) !== text) return fail("WordCraft's settings have just changed. Try again.");
       await writeConfig(path, text, rewritten);
     }
 
     const list = LINUX_COMMANDS.filter(c => next.get(c.id)!.length)
       .map(c => `${next.get(c.id)!.map(toUserShortcut).join(" and ")}: ${c.label}`);
+    // A key that was already there is not refused, but the user should know when it cannot work.
+    const warnings = conflictWarnings(after, builtIn, binds);
     return {
       success: true,
+      current: shownKeys(after),
       message: (list.length ? `Saved in WordCraft's settings. ${list.join(", ")}.` : "WordCraft shortcuts removed.") +
         (list.length ? " The keys work only while WordCraft has the focus." : "") +
-        (changed.length && binds === null ? " Hyprland's own shortcuts could not be checked." : ""),
+        (changed.length && binds === null ? " Hyprland's own shortcuts could not be checked." : "") +
+        warnings.map(w => `\nWarning: ${w}`).join(""),
     };
   } catch (err) {
     logError("saving", err);

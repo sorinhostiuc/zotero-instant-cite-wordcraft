@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setSubprocessRunner } from "../src/modules/wordcraft-detector";
 import {
   findHyprlandConflict, findWordCraftConflict, isConsoleKey, isLinuxShortcut, listsWordCraftWindow, parseCommandCatalog,
-  readKeyboardSetting, readLinuxShortcuts, rewriteKeyboardSetting, saveLinuxShortcuts, supportsZoteroKeys,
+  readKeyboardSetting, readLinuxShortcuts, rewriteKeyboardSetting, saveLinuxShortcuts as save, supportsZoteroKeys,
 } from "../src/modules/wordcraft-linux-keys";
 import { WORDCRAFT_CITATION_COMMAND as CITE } from "../src/modules/wordcraft-shortcut";
 
@@ -97,6 +97,10 @@ describe("conflicts", () => {
     expect(findWordCraftConflict(mine, builtIn, "Alt+Mod+b", [CITE])).toBe("format.bold");
     const ctrl = readKeyboardSetting('[keyboard]\n"format.bold" = "Ctrl+Shift+I"\n');
     expect(findWordCraftConflict(ctrl, builtIn, "Mod+Shift+I", [CITE])).toBe("format.bold"); // Ctrl is Mod on Linux
+    for (const mod of ["Control", "Cmd", "command", "Meta"]) {
+      const other = readKeyboardSetting(`[keyboard]\n"format.bold" = "${mod}+Option+J"\n`);
+      expect(findWordCraftConflict(other, builtIn, "Mod+Alt+J", [CITE])).toBe("format.bold");
+    }
     expect(findWordCraftConflict(mine, builtIn, "Mod+Shift+K", [CITE])).toBeNull(); // the user took it off smallCaps
   });
 
@@ -114,8 +118,8 @@ describe("conflicts", () => {
   });
 
   it("accepts only keys WordCraft can hold", () => {
-    expect(["Ctrl+Shift+I", "Ctrl+Alt+7", "Alt+Shift+Y", "Shift+F6", "Alt+F6"].every(isLinuxShortcut)).toBe(true);
-    expect(["I", "Alt+H", "alt + 7", "Shift+I", "F6", "Win+Shift+I", "Ctrl+Win+I", "Ctrl+Enter", ""].some(isLinuxShortcut)).toBe(false);
+    expect(["Ctrl+Shift+I", "Ctrl+Alt+7", "Shift+F6", "Alt+F6"].every(isLinuxShortcut)).toBe(true);
+    expect(["I", "Alt+Shift+Y", "Alt+Shift+0", "Alt+H", "alt + 7", "Shift+I", "F6", "Win+Shift+I", "Ctrl+Win+I", "Ctrl+Enter", ""].some(isLinuxShortcut)).toBe(false);
     expect(["Mod+Alt+F9", "Alt+Mod+F12"].every(isConsoleKey)).toBe(true);
     expect(["Mod+Alt+F13", "Mod+F9", "Mod+Alt+Shift+F9", "Mod+Alt+J"].some(isConsoleKey)).toBe(false);
   });
@@ -132,6 +136,8 @@ describe("saving", () => {
   const CONFIG = "/home/u/.config/wordcraft/config.toml";
   let files: Record<string, string>;
   let prefs: Record<string, unknown>;
+  const saveLinuxShortcuts = async (wanted: Record<string, string>, shown?: Record<string, string>) =>
+    save(wanted, shown ?? await readLinuxShortcuts().then(r => r.keys, () => ({})));
   let open: boolean | null;
   let version: string;
   let binds: string;
@@ -200,7 +206,7 @@ describe("saving", () => {
     await saveLinuxShortcuts({ [CITE]: "Ctrl+Alt+J", [BIB]: "Ctrl+Alt+L" });
     expect((await saveLinuxShortcuts({ [CITE]: "Ctrl+Alt+L", [BIB]: "Ctrl+Alt+J" })).success).toBe(true);
     files[CONFIG] = `keyboard = [{ command = "${CITE}", keys = ["Mod+Alt+L", "Mod+Alt+U"] }]\n`;
-    expect((await saveLinuxShortcuts({ [CITE]: "Ctrl+Alt+L", [BIB]: "Ctrl+Alt+U" })).message).toContain(CITE);
+    expect((await saveLinuxShortcuts({ [CITE]: "Ctrl+Alt+L", [BIB]: "Ctrl+Alt+U" })).message).toContain("used in WordCraft by Add/Edit Citation");
   });
 
   it("names a second key, keeps it on a change and takes it away with the last one", async () => {
@@ -251,5 +257,21 @@ describe("saving", () => {
     expect(files[CONFIG]).toBe("[keyboard.x]\n");
     delete files[CONFIG];
     expect(await saveLinuxShortcuts({ [CITE]: "Ctrl+Shift+I" })).toMatchObject({ success: false, showManual: true });
+  });
+
+  it("does not undo a key set in WordCraft after the window was opened", async () => {
+    files[CONFIG] = `[keyboard]\n"${BIB}" = "Mod+Alt+J"\n`;
+    const res = await save({ [CITE]: "Ctrl+Shift+I" }, {});
+    expect(res).toMatchObject({ success: false, current: { [BIB]: "Ctrl+Alt+J" } });
+    expect(files[CONFIG]).toBe(`[keyboard]\n"${BIB}" = "Mod+Alt+J"\n`);
+    expect((await save({ ...res.current, [CITE]: "Ctrl+Shift+I" }, res.current!)).success).toBe(true);
+    expect(files[CONFIG]).toContain(`"${BIB}" = "Mod+Alt+J"`);
+  });
+
+  it("warns when a key that was already there cannot work", async () => {
+    files[CONFIG] = `[keyboard]\n"${CITE}" = "Mod+Shift+I"\n`;
+    binds = JSON.stringify([{ modmask: 5, key: "I", submap: "", description: "Screenshot" }]);
+    const res = await saveLinuxShortcuts({ [CITE]: "Ctrl+Shift+I" });
+    expect(res.message).toContain("Warning: Ctrl+Shift+I (Add/Edit Citation) is taken by Hyprland: Screenshot.");
   });
 });
