@@ -9,12 +9,15 @@ search your library and online sources, add a paper to Zotero and cite it in one
 
 ## What it does
 
-- Searches by title, author, keyword, DOI, ISBN, or PMID.
+- Searches by title, author, keyword, DOI, ISBN, PMID, or PMCID.
+- Finds every DOI, PMID, PMCID and ISBN in a pasted text: a reference list, a table, a paragraph, a web page. Several identifiers open a list that is looked up in your library first, then online; exact matches are ticked, doubtful ones are left for you to choose.
+- Puts the works already cited in the document first among the results that match, marks them, and can show only those (Alt+D).
+- Inserts the whole selection with **Shift+Enter**, from the search box, the results or the list of selected references. Press **F1** for all keyboard shortcuts.
 - Selects the reference for you when you search for its DOI, PMID or ISBN, or when a complete search finds only one. Every selected reference is listed at the bottom of the window and can be removed there.
 - Takes a web link: a DOI, PMID or OpenAlex ID in the link is looked up directly; otherwise Zotero's own translators read the page, as the Zotero Connector would, and the reference is saved with every field they fill.
 - Merge turns two or more selected references into one, from the library or from an online source. You choose the one to keep; it keeps its item type.
 - Advanced search narrows a query by title, author, DOI or ISBN, document type, and year or year range.
-- Queries your Zotero library and the academic, bibliographic, or legal sources you enable.
+- Queries your Zotero library and the academic, bibliographic, or legal sources you enable, among them CrossRef, PubMed, Europe PMC, OpenAlex, OpenAIRE and DataCite. They receive only what you search for, never the text of your document.
 - Orders results by relevance and checks them against items already in your library and document.
 - Shows authors, publication, year, DOI, and abstract before you cite.
 - Can locate an open-access PDF when one is available.
@@ -35,7 +38,7 @@ every citation dialog, like the original Instant Cite.
 
 ## Search options
 
-Choose the sources and search options in Zotero. An OpenAlex API key is optional; adding a free key from your openalex.org account raises the daily OpenAlex quota.
+Choose the sources and search options in Zotero. An OpenAlex API key is optional; adding a free key from your openalex.org account raises the daily OpenAlex quota. CourtListener is searched only with a free API token from your courtlistener.com profile.
 
 ## Using it next to Instant Cite
 
@@ -89,8 +92,6 @@ every key of the three commands, also one you set in WordCraft itself.
 - The keys stay in WordCraft when the add-on is turned off or removed, and then open Zotero's own dialog. Use
   **Remove All** first if you do not want that.
 - With the original Instant Cite installed too, the key opens whichever of the two handles WordCraft citations.
-- Zotero 7 crashes by itself when it runs natively on Wayland, which Omarchy asks for. Start it with
-  `MOZ_ENABLE_WAYLAND=0`, or use Zotero 9 or later.
 
 ## Floating windows in Hyprland
 
@@ -116,8 +117,10 @@ hl.window_rule({
 2. In Zotero, open **Tools > Plugins**.
 3. Choose **Install Plugin From File**, select the `.xpi`, and restart Zotero if asked.
 
-Supports Zotero 7, 9 and later, including Zotero 10, on Windows, macOS, and Linux. WordCraft needs its Zotero
-integration enabled (the Citations tab in its ribbon). Zotero 8 is not supported: with styles such as APA or Chicago it keeps about 100 MB of memory for every document in which you cite, with or without this add-on, so the add-on stays off there.
+Runs on Zotero 9, 10 and 11, on Windows, macOS, and Linux. WordCraft needs its Zotero integration enabled (the
+Citations tab in its ribbon). On Zotero 7, version 0.2.11 is the last one that runs, and Zotero keeps it there by itself.
+Zotero 8 is not supported: with styles such as APA or Chicago it keeps about 100 MB of memory for every document in
+which you cite, with or without this add-on, so 0.2.11 stays off there.
 
 ## Development
 
