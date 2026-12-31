@@ -43,6 +43,9 @@ const DEFAULTS: Record<string, string | number | boolean> = {
   // (Word, LibreOffice, Google Docs) keep Zotero's dialog or the original InstantCite
   "wordcraftOnly": true,
 
+  // The sources and years above the results are unfolded
+  "filtersOpen": false,
+
   // Default sort field: "relevance", "citations", or "date"
   "defaultSort": "relevance",
 
